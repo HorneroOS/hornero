@@ -55,3 +55,4 @@ files, not this ledger; regenerate when a release is cut.
 | v0.2.0-preview40 | 2026-11-24 | — | `manifests/v0.2.0-preview40.yaml` | `8fbc5fc` | `034c626` | `releases/v0.2.0-preview40-checklist.md` |
 | v0.2.0-preview41 | 2026-11-25 | — | `manifests/v0.2.0-preview41.yaml` | `1c0e7e0` | `59dfd26` | `releases/v0.2.0-preview41-checklist.md` |
 | v0.2.0-preview42 | 2026-11-28 | — | `manifests/v0.2.0-preview42.yaml` | `908215f` | `22ec949` | `releases/v0.2.0-preview42-checklist.md` |
+| v0.2.0 | 2026-11-28 | — | `manifests/v0.2.0.yaml` | `5c5ce54` | `4e82ce2` | `releases/v0.2.0-checklist.md` |

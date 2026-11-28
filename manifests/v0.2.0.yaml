@@ -1,0 +1,67 @@
+# Hornero OS composition manifest: hornero-0.2.0
+#
+# Official HorneroOS v0.2.0 release composition (2026-11-28).
+
+apiVersion: hornero.os/v1
+kind: CompositionManifest
+name: hornero-0.2.0
+date: "2026-11-28"
+description: >-
+  Official HorneroOS v0.2.0 release. Promotes Desktop, Studio, Gaming,
+  and Niri to supported editions, ships the Hornero Signal desktop
+  experience (hornero-shell 1.6.1-2, hornero-config 0.6.0-1,
+  horneroctl-bin 0.2.0_preview63-1, hornero-greeter 1.3.0-1,
+  hornero-greeter-greetd 0.2.0-1), and delivers the signed
+  offline-capable Live & Installable ISO (horneroos-2026.11-x86_64.iso
+  with full 1107-package offline-repo, base.sqfs, Calamares 3.4.3, and
+  Signal Flight Welcome) plus the signed preinstalled Desktop QCOW2 VM
+  image (horneroos-0.2.0-desktop-qemu-x86_64.qcow2.zst).
+
+components:
+  shell:
+    repo: https://github.com/HorneroOS/shell
+    ref: main
+    sha: 5c5ce54db92deadd9ff8c6e76560e693f066deab
+    status: pinned
+    subject: "fix(bar): match system tray icon size to bar Density.iconPx (#755)"
+    notes: >-
+      Official v0.2.0 shell main; packaged on AUR as hornero-shell 1.6.1-2
+      (tag pkg/hornero-shell-v1.6.1).
+  config:
+    repo: https://github.com/HorneroOS/config
+    ref: main
+    sha: 4e82ce29fd355335763c073a5e3fef56077ead60
+    status: pinned
+    subject: "docs: reflect daily-driven status across editions and compositors"
+    notes: >-
+      Official v0.2.0 config main; packaged on AUR as hornero-config 0.6.0-1
+      (tag pkg/hornero-config-v0.6.0).
+  horneroctl:
+    repo: https://github.com/HorneroOS/hornero
+    path: cli/
+    status: local
+    notes: >-
+      System CLI built from this repository at release time; packaged on AUR
+      as signed horneroctl-bin 0.2.0_preview63-1 (tag horneroctl-v0.2.0-preview63).
+  installer:
+    repo: https://github.com/HorneroOS/installer
+    ref: main
+    sha: 1c5c7088ddd154f0fbc68d46fc89585489e2f05d
+    status: pinned
+    subject: "feat(installer): promote editions to supported and prepare clean v0.2.0 ISO (#140)"
+    notes: >-
+      Calamares 3.4.3 installer revision that built the official v0.2.0
+      offline-capable Live & Installable ISO and Desktop QCOW2 VM image
+      against Arch snapshot 2026/10/10.
+  iso:
+    repo: https://github.com/HorneroOS/hornero
+    path: releases/
+    status: future
+    notes: >-
+      Out-of-band signed release artifacts (Vercel Blob + GitHub Release
+      verification files, GPG key FCFBEE43925AB5429362278AE59EAB44AA2498DC).
+      ISO: horneroos-2026.11-x86_64.iso (7028080640 bytes, SHA-256
+      f2c6f8b5bf01efcdec9330cc8bb2a2851807bf9ccfd7612df7d599c7d4302f17).
+      QCOW2: horneroos-0.2.0-desktop-qemu-x86_64.qcow2.zst (2018034044 bytes,
+      SHA-256 3d548aa017e1ff7acb04144ce244f0d9009f172667aa8304652046281bf458fc).
+      Recorded in releases/v0.2.0-checklist.md.
