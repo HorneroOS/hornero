@@ -1,0 +1,27 @@
+# Hornero OS release: v0.2.0
+
+apiVersion: hornero.os/v1
+kind: Release
+name: v0.2.0
+version: 0.2.0
+status: final
+manifest: hornero-0.2.0
+profiles:
+  - base
+  - desktop
+  - developer
+  - studio
+  - gaming
+checklist: releases/v0.2.0-checklist.md
+summary: >-
+  Official HorneroOS v0.2.0 release. Promotes Desktop, Studio, Gaming,
+  and Niri to supported editions and publishes the GPG-signed,
+  UEFI-KVM-verified offline-capable Live & Installable ISO
+  (horneroos-2026.11-x86_64.iso, 1107-package offline-repo + base.sqfs +
+  Calamares 3.4.3 + Signal Flight Welcome) and preinstalled Desktop QCOW2
+  VM image (horneroos-0.2.0-desktop-qemu-x86_64.qcow2.zst), backed by
+  hornero-shell 1.6.1-2, hornero-config 0.6.0-1, horneroctl-bin
+  0.2.0_preview63-1, hornero-greeter 1.3.0-1, and hornero-greeter-greetd
+  0.2.0-1.
+tag: v0.2.0
+published: true
