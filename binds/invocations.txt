@@ -65,7 +65,6 @@ assistant workspace list
 assistant workspace reveal
 assistant workspace use
 backup create
-capture clipboard
 capture record pause
 capture record start
 capture record stop
