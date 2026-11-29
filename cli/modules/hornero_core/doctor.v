@@ -404,20 +404,24 @@ fn resolve_seed_user_bin() string {
 	return '/usr/share/hornero/seed-user.sh'
 }
 
-fn resolve_hornero_appearance_bin() string {
-	env := os.getenv('HORNERO_APPEARANCE_BIN')
+fn resolve_packaged_bin(env_key string, bin_name string, packaged_path string) string {
+	env := os.getenv(env_key)
 	if env.len > 0 {
 		return env
 	}
-	return find_on_path('hornero-appearance')
+	on_path := find_on_path(bin_name)
+	if on_path.len > 0 {
+		return on_path
+	}
+	return packaged_path
+}
+
+fn resolve_hornero_appearance_bin() string {
+	return resolve_packaged_bin('HORNERO_APPEARANCE_BIN', 'hornero-appearance', '/usr/share/hornero/bin/hornero-appearance')
 }
 
 fn resolve_flathub_ensure_bin() string {
-	env := os.getenv('HORNERO_FLATHUB_ENSURE_BIN')
-	if env.len > 0 {
-		return env
-	}
-	return find_on_path('hornero-flathub-ensure')
+	return resolve_packaged_bin('HORNERO_FLATHUB_ENSURE_BIN', 'hornero-flathub-ensure', '/usr/share/hornero/bin/hornero-flathub-ensure')
 }
 
 fn flatpak_has_flathub_remote(fp string) bool {
