@@ -45,6 +45,15 @@ fn parse_mounts(content string) (string, bool) {
 	return fstype, store
 }
 
+// resolve_snapper_bin locates snapper. Override with HORNERO_SNAPPER_BIN.
+pub fn resolve_snapper_bin() string {
+	env := os.getenv('HORNERO_SNAPPER_BIN')
+	if env.len > 0 {
+		return env
+	}
+	return find_on_path('snapper')
+}
+
 fn recovery_probe() RecoveryProbe {
 	mounts := os.read_file('/proc/mounts') or { '' }
 	fstype, store := parse_mounts(mounts)
@@ -52,7 +61,7 @@ fn recovery_probe() RecoveryProbe {
 		backend:             snapshot_backend_name
 		root_fstype:         fstype
 		snapshots_mounted:   store
-		snapper_bin:         find_on_path('snapper')
+		snapper_bin:         resolve_snapper_bin()
 		snapper_config:      os.is_file('/etc/snapper/configs/root')
 		timeline_timer_unit: os.is_file('/usr/lib/systemd/system/snapper-timeline.timer')
 		cleanup_timer_unit:  os.is_file('/usr/lib/systemd/system/snapper-cleanup.timer')

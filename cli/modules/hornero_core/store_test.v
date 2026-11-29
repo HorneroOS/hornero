@@ -283,3 +283,60 @@ fn test_store_manifest_queue_sources_and_doctor() {
 	assert doc.ok
 	assert doc.data['failures'] == '0'
 }
+
+fn test_store_non_tty_pkexec_guard_and_update_preflight() {
+	root := store_test_setup('nontty')
+	defer {
+		os.unsetenv('HORNERO_FORCE_NO_TTY')
+		store_test_teardown(root)
+	}
+	// Mock pkexec returning exit 127 with /dev/tty error (hornero#512)
+	pkexec_127 := os.join_path(root, 'pkexec-127.sh')
+	pacman_ok := os.join_path(root, 'pacman-ok.sh')
+	os.write_file(pkexec_127, '#!/bin/sh\necho "/dev/tty: No such device or address" >&2\nexit 127\n') or {
+		assert false
+	}
+	os.write_file(pacman_ok, '#!/bin/sh\nexit 0\n') or { assert false }
+	os.chmod(pkexec_127, 0o755) or { assert false }
+	os.chmod(pacman_ok, 0o755) or { assert false }
+	os.setenv('HORNERO_PKEXEC_BIN', pkexec_127, true)
+	os.setenv('HORNERO_PACMAN_BIN', pacman_ok, true)
+
+	inst := store_install_result(StoreInstallOptions{
+		id:  'firefox'
+		yes: true
+	})
+	assert !inst.ok
+	assert inst.data['error_code'] == 'elevation.no_tty_or_polkit'
+	assert inst.data['sudo_hint'] == 'sudo horneroctl store install firefox --yes'
+	assert inst.message.contains('sudo horneroctl store install firefox --yes')
+
+	rem := store_remove_result(StoreRemoveOptions{
+		id:  'firefox'
+		yes: true
+	})
+	assert !rem.ok
+	assert rem.data['error_code'] == 'elevation.no_tty_or_polkit'
+	assert rem.data['sudo_hint'] == 'sudo horneroctl store remove firefox --yes'
+
+	upd := store_update_result(StoreUpdateOptions{
+		all:     true
+		backend: 'arch_native'
+		yes:     true
+	})
+	assert !upd.ok
+	assert upd.data['error_code'] == 'elevation.no_tty_or_polkit'
+	assert upd.data['sudo_hint'] == 'sudo horneroctl store update --all --yes'
+
+	// Preflight lock blocker in store_update_result
+	lock_file := os.join_path(root, 'db.lck')
+	os.write_file(lock_file, '') or { assert false }
+	os.setenv('HORNERO_PACMAN_LOCK', lock_file, true)
+	locked := store_update_result(StoreUpdateOptions{
+		all: true
+		yes: true
+	})
+	assert !locked.ok
+	assert locked.message.contains('preflight refused:')
+	assert locked.message.contains('locked')
+}

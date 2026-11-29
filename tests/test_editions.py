@@ -338,3 +338,16 @@ def test_desktop_composition_contains_app_store_runtimes():
     packages = set(resolver.resolve_edition(resolver.load_catalogue(), "desktop")["packages"])
     required = {"flatpak", "appstream", "fuse2", "xdg-desktop-portal", "xdg-desktop-portal-gtk"}
     assert required <= packages
+
+
+def test_studio_composition_includes_rtkit_and_gaming_includes_proton_essentials():
+    catalogue = resolver.load_catalogue()
+    studio = resolver.resolve_edition(catalogue, "studio")
+    assert "rtkit" in studio["packages"]
+    assert studio["packageProvenance"]["rtkit"]["source"] == "arch-extra"
+
+    gaming = resolver.resolve_edition(catalogue, "gaming")
+    assert {"protontricks", "lib32-gst-plugins-base"} <= set(gaming["packages"])
+    assert gaming["packageProvenance"]["protontricks"]["source"] == "arch-extra"
+    assert gaming["packageProvenance"]["lib32-gst-plugins-base"]["source"] == "aur"
+    assert gaming["packageProvenance"]["lib32-gst-plugins-base"]["installMethod"] == "manual"

@@ -95,4 +95,25 @@ fn test_doctor_data_distinguishes_warn_from_ok_and_fail() {
 	assert 'vm-max-map-count' in res.data
 	assert 'proton' in res.data
 	assert 'gamemode-libs' in res.data
+	assert 'ntsync' in res.data
+	assert 'controller-hidraw' in res.data
+}
+
+fn test_ntsync_and_controller_hidraw_checks_are_non_fatal() {
+	nt_ok := ntsync_check(true)
+	assert nt_ok.ok && !nt_ok.warn
+	assert nt_ok.detail.contains('/dev/ntsync available')
+
+	nt_missing := ntsync_check(false)
+	assert nt_missing.ok && nt_missing.warn
+	assert nt_missing.detail.contains('optional')
+
+	hid_ok := controller_hidraw_check(true, 2)
+	assert hid_ok.ok && !hid_ok.warn
+	assert hid_ok.detail.contains('steam-devices')
+	assert hid_ok.detail.contains('2 hidraw')
+
+	hid_missing := controller_hidraw_check(false, 0)
+	assert hid_missing.ok && hid_missing.warn
+	assert hid_missing.detail.contains('steam-devices')
 }

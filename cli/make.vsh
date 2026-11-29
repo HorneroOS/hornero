@@ -134,7 +134,7 @@ context.task(
 		r := root()
 		mkdir_all(join_path(r, 'out')) or {}
 		mut ver := 'dev'
-		vres := execute('git -C ${r} describe --tags --always --dirty 2>/dev/null')
+		vres := execute("git -C ${r} describe --tags --match 'horneroctl-v*' --always --dirty 2>/dev/null")
 		if vres.exit_code == 0 && vres.output.trim_space().len > 0 {
 			ver = vres.output.trim_space()
 		}

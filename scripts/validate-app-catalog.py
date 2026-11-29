@@ -86,6 +86,12 @@ def validate_catalog(catalog_path: Path = DEFAULT_CATALOG, schema_path: Path = D
             errors.append(f"{aid}: invalid status {app.get('status')}")
         if app.get("stability") not in ALLOWED_STABILITY:
             errors.append(f"{aid}: invalid stability {app.get('stability')}")
+        if app.get("deprecated") is True and app.get("status") != "deprecated":
+            errors.append(
+                f"{aid}: deprecated=true is invalid when status={app.get('status')!r} (must be 'deprecated')"
+            )
+        if not str(app.get("icon", "")).strip():
+            errors.append(f"{aid}: icon must not be empty")
 
         last_ver = app.get("last_verified", "")
         if not DATE_RE.match(last_ver):

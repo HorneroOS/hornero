@@ -184,3 +184,88 @@ fn test_package_deps_install_dry_run_previews() {
 	assert r.message.contains('-S --needed')
 	package_ops_test_restore_env(saved)
 }
+
+fn test_pkexec_elevation_blocker_and_exit_127_detection() {
+	blocked := pkexec_elevation_blocker_result(PkexecContext{
+		is_root:         false
+		has_tty:         false
+		has_display:     false
+		pkexec_override: false
+	}, 'store install', 'horneroctl store install firefox --yes') or {
+		assert false, 'expected non-TTY without display to be blocked'
+		return
+	}
+	assert !blocked.ok
+	assert blocked.data['error_code'] == 'elevation.no_tty_or_polkit'
+	assert blocked.data['elevation_method'] == 'pkexec'
+	assert blocked.data['sudo_hint'] == 'sudo horneroctl store install firefox --yes'
+	assert blocked.message.contains('sudo horneroctl store install firefox --yes')
+	assert blocked.message.contains('interactive desktop session')
+
+	// Allowed when root, TTY, desktop session, or test override is active
+	assert pkexec_elevation_blocker_result(PkexecContext{ is_root: true }, 'store install',
+		'horneroctl store install firefox --yes') == none
+	assert pkexec_elevation_blocker_result(PkexecContext{ has_tty: true }, 'store install',
+		'horneroctl store install firefox --yes') == none
+	assert pkexec_elevation_blocker_result(PkexecContext{ has_display: true }, 'store install',
+		'horneroctl store install firefox --yes') == none
+	assert pkexec_elevation_blocker_result(PkexecContext{ pkexec_override: true }, 'store install',
+		'horneroctl store install firefox --yes') == none
+
+	// Post-invocation pkexec exit 127 with /dev/tty error
+	elev_fail := pkexec_failure_result('store install', 'horneroctl store install firefox --yes',
+		ExecReport{
+			ok:        false
+			exit_code: 127
+			output:    '/dev/tty: No such device or address'
+		}) or {
+		assert false, 'expected exit 127 /dev/tty failure to be detected'
+		return
+	}
+	assert !elev_fail.ok
+	assert elev_fail.data['error_code'] == 'elevation.no_tty_or_polkit'
+	assert elev_fail.data['exit_code'] == '127'
+	assert elev_fail.data['sudo_hint'] == 'sudo horneroctl store install firefox --yes'
+
+	// Normal pacman failure must not be misclassified
+	assert pkexec_failure_result('store install', 'horneroctl store install firefox --yes',
+		ExecReport{
+			ok:        false
+			exit_code: 1
+			output:    'error: target not found: bogus'
+		}) == none
+}
+
+fn test_package_upgrade_non_tty_without_display_returns_structured_error() {
+	saved := package_ops_test_save_env(['HORNERO_PKEXEC_BIN', 'HORNERO_PACMAN_BIN', 'PATH', 'DISPLAY',
+		'WAYLAND_DISPLAY', 'HORNERO_FORCE_NO_TTY'])
+	tmp := os.join_path(os.temp_dir(), 'hornero_pkg_nontty_${os.getpid()}')
+	os.mkdir_all(tmp) or { assert false }
+	defer {
+		package_ops_test_restore_env(saved)
+		os.rmdir_all(tmp) or {}
+	}
+	pkexec_stub := os.join_path(tmp, 'pkexec')
+	pacman_stub := os.join_path(tmp, 'pacman')
+	os.write_file(pkexec_stub, '#!/bin/sh\nexit 0\n') or { assert false }
+	os.write_file(pacman_stub, '#!/bin/sh\nexit 0\n') or { assert false }
+	os.chmod(pkexec_stub, 0o755) or { assert false }
+	os.chmod(pacman_stub, 0o755) or { assert false }
+
+	os.unsetenv('HORNERO_PKEXEC_BIN')
+	os.unsetenv('HORNERO_PACMAN_BIN')
+	os.unsetenv('DISPLAY')
+	os.unsetenv('WAYLAND_DISPLAY')
+	os.setenv('HORNERO_FORCE_NO_TTY', '1', true)
+	os.setenv('PATH', tmp, true)
+
+	r := package_upgrade_report(PackageUpgradeOptions{
+		yes: true
+	})
+	if os.geteuid() != 0 {
+		assert !r.ok
+		assert r.data['error_code'] == 'elevation.no_tty_or_polkit'
+		assert r.data['sudo_hint'] == 'sudo horneroctl package upgrade --yes'
+		assert r.message.contains('sudo horneroctl package upgrade --yes')
+	}
+}

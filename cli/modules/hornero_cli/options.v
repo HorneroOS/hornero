@@ -897,3 +897,98 @@ pub fn parse_welcome(args []string) !WelcomeCmdOptions {
 		yes:      yes
 	}
 }
+
+pub fn parse_doctor_cmd(args []string) !hornero_core.DoctorOptions {
+	mut all := false
+	mut fix := false
+	mut dry_run := false
+	mut yes := false
+	for a in args {
+		match a {
+			'--all' {
+				all = true
+			}
+			'--fix' {
+				fix = true
+			}
+			'--dry-run' {
+				dry_run = true
+			}
+			'--yes' {
+				yes = true
+			}
+			else {
+				if a.starts_with('-') {
+					return error('unknown flag for doctor: ${a}.\nExample: horneroctl doctor --all')
+				}
+				return error('unexpected argument for doctor: ${a}.\nExample: horneroctl doctor --fix --dry-run')
+			}
+		}
+	}
+	if (dry_run || yes) && !fix {
+		return error('--dry-run and --yes require --fix.\nExample: horneroctl doctor --fix --dry-run')
+	}
+	if dry_run && yes {
+		return error('cannot combine --dry-run and --yes.\nExample: horneroctl doctor --fix --dry-run')
+	}
+	if all && fix {
+		return error('cannot combine --all and --fix.\nExample: horneroctl doctor --fix --dry-run')
+	}
+	return hornero_core.DoctorOptions{
+		all:     all
+		fix:     fix
+		dry_run: dry_run
+		yes:     yes
+	}
+}
+
+pub fn parse_update_cmd(args []string) !hornero_core.UpdateOptions {
+	mut check := false
+	mut dry_run := false
+	mut yes := false
+	mut no_aur := false
+	mut no_flatpak := false
+	mut no_snapshot := false
+	for a in args {
+		match a {
+			'--check' {
+				check = true
+			}
+			'--dry-run' {
+				dry_run = true
+			}
+			'--yes' {
+				yes = true
+			}
+			'--no-aur' {
+				no_aur = true
+			}
+			'--no-flatpak' {
+				no_flatpak = true
+			}
+			'--no-snapshot' {
+				no_snapshot = true
+			}
+			else {
+				if a.starts_with('-') {
+					return error('unknown flag for update: ${a}.\nExample: horneroctl update --check')
+				}
+				return error('unexpected argument for update: ${a}.\nExample: horneroctl update --check')
+			}
+		}
+	}
+	if yes && (dry_run || check) {
+		return error('cannot combine --yes with --check or --dry-run.\nExample: horneroctl update --check')
+	}
+	if check && dry_run {
+		return error('cannot combine --check and --dry-run.\nExample: horneroctl update --check')
+	}
+	return hornero_core.UpdateOptions{
+		check:       check
+		dry_run:     dry_run
+		yes:         yes
+		no_aur:      no_aur
+		no_flatpak:  no_flatpak
+		no_snapshot: no_snapshot
+	}
+}

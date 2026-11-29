@@ -969,12 +969,14 @@ pub fn store_install_result(opts StoreInstallOptions) CommandResult {
 		scope := if opts.scope == 'system' { 'system' } else { 'user' }
 		mut prog := if fp.len > 0 { fp } else { 'flatpak' }
 		mut args := ['install', '--${scope}', '-y', 'flathub', src.package_id]
+		example_cmd := 'horneroctl store install ${app.id} --yes'
 		if scope == 'system' {
-			pkexec := pkexec_or_fail('store install', opts.dry_run) or {
-				return fail_result(cmd, err.msg())
+			pkexec, elev_err := resolve_pkexec_for_exec(cmd, 'store install', example_cmd,
+				opts.dry_run)
+			if err_res := elev_err {
+				return err_res
 			}
-			args = [prog, 'install', '--system', '-y', 'flathub', src.package_id]
-			prog = pkexec
+			prog, args = build_privileged_exec(pkexec, prog, args)
 		}
 		rep := run_exec(ExecSpec{
 			prog:        prog
@@ -993,6 +995,11 @@ pub fn store_install_result(opts StoreInstallOptions) CommandResult {
 		}
 		record_store_audit('install', app.id, 'flatpak', rep.ok, rep.command_line)
 		if !rep.ok {
+			if scope == 'system' {
+				if elev_fail := pkexec_failure_result(cmd, example_cmd, rep) {
+					return elev_fail
+				}
+			}
 			return fail_result(cmd, 'flatpak install failed (exit ${rep.exit_code}): ${rep.output}')
 		}
 		return ok_result(cmd, 'Installed ${app.name} (${src.package_id}) via Flatpak (${scope}).', {
@@ -1008,15 +1015,20 @@ pub fn store_install_result(opts StoreInstallOptions) CommandResult {
 		if !opts.dry_run && os.exists(lock_path) {
 			return fail_result(cmd, 'pacman database is locked (${lock_path} exists); wait for the active transaction to finish and never delete the lock')
 		}
-		pkexec := pkexec_or_fail('store install', opts.dry_run) or {
-			return fail_result(cmd, err.msg())
+		example_cmd := 'horneroctl store install ${app.id} --yes'
+		pkexec, elev_err := resolve_pkexec_for_exec(cmd, 'store install', example_cmd,
+			opts.dry_run)
+		if err_res := elev_err {
+			return err_res
 		}
 		pacman := pacman_or_fail('store install', opts.dry_run) or {
 			return fail_result(cmd, err.msg())
 		}
+		exec_prog, exec_args := build_privileged_exec(pkexec, pacman, ['-S', '--needed', '--noconfirm',
+			src.package_id])
 		rep := run_exec(ExecSpec{
-			prog:        pkexec
-			args:        [pacman, '-S', '--needed', '--noconfirm', src.package_id]
+			prog:        exec_prog
+			args:        exec_args
 			dry_run:     opts.dry_run
 			timeout_sec: 300
 		})
@@ -1031,6 +1043,9 @@ pub fn store_install_result(opts StoreInstallOptions) CommandResult {
 		}
 		record_store_audit('install', app.id, 'arch_native', rep.ok, rep.command_line)
 		if !rep.ok {
+			if elev_fail := pkexec_failure_result(cmd, example_cmd, rep) {
+				return elev_fail
+			}
 			return fail_result(cmd, 'pacman install failed (exit ${rep.exit_code}): ${rep.output}')
 		}
 		return ok_result(cmd, 'Installed ${app.name} (${src.package_id}) via pacman.', {
@@ -1232,15 +1247,20 @@ pub fn store_remove_result(opts StoreRemoveOptions) CommandResult {
 		if !opts.dry_run && os.exists(lock_path) {
 			return fail_result(cmd, 'pacman database is locked (${lock_path} exists)')
 		}
-		pkexec := pkexec_or_fail('store remove', opts.dry_run) or {
-			return fail_result(cmd, err.msg())
+		example_cmd := 'horneroctl store remove ${app.id} --yes'
+		pkexec, elev_err := resolve_pkexec_for_exec(cmd, 'store remove', example_cmd,
+			opts.dry_run)
+		if err_res := elev_err {
+			return err_res
 		}
 		pacman := pacman_or_fail('store remove', opts.dry_run) or {
 			return fail_result(cmd, err.msg())
 		}
+		exec_prog, exec_args := build_privileged_exec(pkexec, pacman, ['-R', '--noconfirm',
+			src.package_id])
 		rep := run_exec(ExecSpec{
-			prog:        pkexec
-			args:        [pacman, '-R', '--noconfirm', src.package_id]
+			prog:        exec_prog
+			args:        exec_args
 			dry_run:     opts.dry_run
 			timeout_sec: 120
 		})
@@ -1256,6 +1276,9 @@ pub fn store_remove_result(opts StoreRemoveOptions) CommandResult {
 		}
 		record_store_audit('remove', app.id, src.backend, rep.ok, rep.command_line)
 		if !rep.ok {
+			if elev_fail := pkexec_failure_result(cmd, example_cmd, rep) {
+				return elev_fail
+			}
 			return fail_result(cmd, 'pacman remove failed: ${rep.output}')
 		}
 		return ok_result(cmd, 'Removed ${app.name} (${src.package_id}) (user config preserved).', {
@@ -1273,6 +1296,13 @@ pub fn store_update_result(opts StoreUpdateOptions) CommandResult {
 	cmd := 'store update'
 	if !opts.yes && !opts.dry_run {
 		return fail_result(cmd, 'refusing to update packages without --yes (preview with --dry-run).\nExample: horneroctl store update --all --dry-run')
+	}
+	needs_native := (opts.all || opts.backend == 'arch_native') && opts.backend != 'flatpak'
+	if needs_native && !opts.dry_run {
+		blocker := upgrade_preflight_blocker()
+		if blocker.len > 0 {
+			return fail_result(cmd, 'preflight refused: ${blocker}')
+		}
 	}
 	mut commands := []string{}
 	// Update Flatpak (per-app or all)
@@ -1305,20 +1335,24 @@ pub fn store_update_result(opts StoreUpdateOptions) CommandResult {
 		}
 	}
 	// Native system update (NEVER partial upgrade; always full `pkexec pacman -Syu`)
-	if (opts.all || opts.backend == 'arch_native') && opts.backend != 'flatpak' {
-		lock_path := resolve_pacman_lock_path()
-		if !opts.dry_run && os.exists(lock_path) {
-			return fail_result(cmd, 'pacman database is locked (${lock_path} exists)')
+	if needs_native {
+		example_cmd := if opts.all {
+			'horneroctl store update --all --yes'
+		} else {
+			'horneroctl store update --backend arch_native --yes'
 		}
-		pkexec := pkexec_or_fail('store update', opts.dry_run) or {
-			return fail_result(cmd, err.msg())
+		pkexec, elev_err := resolve_pkexec_for_exec(cmd, 'store update', example_cmd,
+			opts.dry_run)
+		if err_res := elev_err {
+			return err_res
 		}
 		pacman := pacman_or_fail('store update', opts.dry_run) or {
 			return fail_result(cmd, err.msg())
 		}
+		exec_prog, exec_args := build_privileged_exec(pkexec, pacman, ['-Syu', '--noconfirm'])
 		rep := run_exec(ExecSpec{
-			prog:        pkexec
-			args:        [pacman, '-Syu', '--noconfirm']
+			prog:        exec_prog
+			args:        exec_args
 			dry_run:     opts.dry_run
 			timeout_sec: 600
 		})
@@ -1326,6 +1360,9 @@ pub fn store_update_result(opts StoreUpdateOptions) CommandResult {
 		if !opts.dry_run {
 			record_store_audit('update', '', 'arch_native', rep.ok, rep.command_line)
 			if !rep.ok {
+				if elev_fail := pkexec_failure_result(cmd, example_cmd, rep) {
+					return elev_fail
+				}
 				return fail_result(cmd, 'pacman system update failed: ${rep.output}')
 			}
 		}
