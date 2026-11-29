@@ -127,3 +127,14 @@ def test_plugin_management_tools_are_documented_optional_dependencies():
 
     assert "'git: install community Shell plugin packages from HTTPS repositories'" in pkgbuild
     assert "'hornero-shell: validate community plugin packages with the Shell-owned contract checker'" in pkgbuild
+
+
+def test_pkgbuild_sets_epoch_and_make_vsh_scopes_horneroctl_tags():
+    pkgbuild = (ROOT / "packaging/horneroctl-bin/PKGBUILD").read_text(encoding="utf-8")
+    assert "\nepoch=1\n" in pkgbuild
+
+    stamp = (ROOT / "scripts/stamp-aur-package.sh").read_text(encoding="utf-8")
+    assert 'replace_assignment("epoch"' not in stamp
+
+    make_vsh = (ROOT / "cli/make.vsh").read_text(encoding="utf-8")
+    assert "--match 'horneroctl-v*'" in make_vsh

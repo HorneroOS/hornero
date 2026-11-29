@@ -116,6 +116,7 @@ packageSets:
       - blender
       - krita
       - realtime-privileges
+      - rtkit
       - lsp-plugins
   gaming:
     packages:
@@ -137,6 +138,8 @@ packageSets:
       - lib32-vulkan-intel
       - lib32-pipewire
       - ttf-liberation
+      - protontricks
+      - lib32-gst-plugins-base
 compositors:
   hyprland:
     maturity: supported
@@ -483,6 +486,14 @@ studioProvenance:
     source: arch-extra
     sourceUrl: https://archlinux.org/packages/extra/x86_64/realtime-privileges/
     licenses: [GPL-3.0-or-later]
+    licenseClass: open-source
+    installMethod: pacman-repository
+    optional: false
+    support: planned
+  rtkit:
+    source: arch-extra
+    sourceUrl: https://archlinux.org/packages/extra/x86_64/rtkit/
+    licenses: [GPL-3.0-or-later, MIT]
     licenseClass: open-source
     installMethod: pacman-repository
     optional: false
@@ -891,6 +902,25 @@ gamingProvenance:
     installMethod: pacman-repository
     optional: false
     support: planned
+  protontricks:
+    source: arch-extra
+    sourceUrl: https://archlinux.org/packages/extra/any/protontricks/
+    licenses: [GPL-3.0-only]
+    licenseClass: open-source
+    installMethod: pacman-repository
+    optional: false
+    support: planned
+  lib32-gst-plugins-base:
+    source: aur
+    sourceUrl: https://aur.archlinux.org/packages/lib32-gst-plugins-base
+    licenses: [LGPL-2.1-or-later]
+    licenseClass: open-source
+    installMethod: manual
+    optional: true
+    support: planned
+    notes: >-
+      AUR-only on Arch (dropped from multilib). Manual install only; HorneroOS
+      never executes AUR build recipes on the user's behalf.
   steam:
     source: arch-multilib
     sourceUrl: https://archlinux.org/packages/multilib/x86_64/steam/

@@ -20,10 +20,10 @@ import os
 // Each future leaf needs the same treatment as below: a verified backend,
 // core result + dispatch + help with Examples + unit tests, and
 // --json/--quiet/--dry-run semantics per cli/AGENTS.md.
-const known_commands = ['version', 'doctor', 'shell', 'appearance', 'config', 'package', 'backup',
-	'power', 'lock', 'hypr', 'plugin', 'hardware', 'completion', 'welcome', 'mode', 'wallpaper',
-	'capture', 'apps', 'store', 'system', 'assistant', 'studio', 'gaming', 'bluetooth', 'recovery',
-	'agent', 'github', 'profile', 'playground', 'presenter', 'help']
+const known_commands = ['version', 'doctor', 'shell', 'appearance', 'config', 'package', 'update',
+	'backup', 'power', 'lock', 'hypr', 'plugin', 'hardware', 'completion', 'welcome', 'mode',
+	'wallpaper', 'capture', 'apps', 'store', 'system', 'assistant', 'studio', 'gaming', 'bluetooth',
+	'recovery', 'agent', 'github', 'profile', 'playground', 'presenter', 'help']
 
 // dispatch is the testable entry point: it returns the process exit code and
 // never calls exit() itself. cmd/agent entry maps the return to exit(code).
@@ -100,7 +100,7 @@ pub fn dispatch(args []string) int {
 	}
 	return match first {
 		'doctor' {
-			render(hornero_core.doctor_result(hornero_core.run_doctor()), mode)
+			run_doctor_cmd(rest[1..], mode)
 		}
 		'shell' {
 			run_shell(rest[1..], mode)
@@ -113,6 +113,9 @@ pub fn dispatch(args []string) int {
 		}
 		'package' {
 			run_package(rest[1..], mode)
+		}
+		'update' {
+			run_update_cmd(rest[1..], mode)
 		}
 		'backup' {
 			run_backup(rest[1..], mode)
@@ -1966,6 +1969,20 @@ fn run_config_gui(args []string, mode hornero_core.RenderMode) int {
 		pane:    opts.pane
 		dry_run: opts.dry_run
 	}), mode)
+}
+
+fn run_doctor_cmd(args []string, mode hornero_core.RenderMode) int {
+	opts := parse_doctor_cmd(args) or {
+		return render_error(hornero_core.err_usage('doctor.usage', err.msg()), mode)
+	}
+	return render(hornero_core.doctor_cmd_result(opts), mode)
+}
+
+fn run_update_cmd(args []string, mode hornero_core.RenderMode) int {
+	opts := parse_update_cmd(args) or {
+		return render_error(hornero_core.err_usage('update.usage', err.msg()), mode)
+	}
+	return render(hornero_core.update_report(opts), mode)
 }
 
 fn run_package(args []string, mode hornero_core.RenderMode) int {

@@ -318,9 +318,9 @@ fn test_dispatch_unknown_command_json_envelope() {
 }
 
 fn test_every_help_has_examples() {
-	for cmd in ['version', 'doctor', 'shell', 'shell preset', 'shell lock-process', 'appearance',
-		'appearance theme', 'appearance chromatic', 'appearance scheme', 'appearance colors',
-		'appearance night-mode', 'config', 'config refresh-hypr', 'completion'] {
+	for cmd in ['version', 'doctor', 'update', 'shell', 'shell preset', 'shell lock-process',
+		'appearance', 'appearance theme', 'appearance chromatic', 'appearance scheme',
+		'appearance colors', 'appearance night-mode', 'config', 'config refresh-hypr', 'completion'] {
 		h := command_help(cmd)
 		assert h.contains('Examples:')
 	}
@@ -494,4 +494,38 @@ fn test_plugin_lifecycle_verbs_have_stable_exit_codes() {
 		bogus_cmd << '--bogus'
 		assert dispatch(bogus_cmd) == 2, args.str()
 	}
+}
+
+fn test_dispatch_doctor_flags_and_update_cli() {
+	// Doctor flag parsing and gating
+	d_all := parse_doctor_cmd(['--all']) or { panic(err) }
+	assert d_all.all && !d_all.fix
+	d_fix := parse_doctor_cmd(['--fix', '--dry-run']) or { panic(err) }
+	assert d_fix.fix && d_fix.dry_run && !d_fix.yes
+	if _ := parse_doctor_cmd(['--dry-run']) {
+		assert false, '--dry-run without --fix must fail'
+	}
+	if _ := parse_doctor_cmd(['--all', '--fix']) {
+		assert false, '--all and --fix together must fail'
+	}
+	assert dispatch(['horneroctl', '--quiet', 'doctor', '--dry-run']) == 2
+	assert dispatch(['horneroctl', '--quiet', 'doctor', '--fix']) == 1
+	assert dispatch(['horneroctl', '--json', 'doctor', '--fix', '--dry-run']) == 0
+	assert dispatch(['horneroctl', '--json', 'doctor', '--all']) in [0, 1]
+
+	// Update flag parsing and dispatch
+	u_opts := parse_update_cmd(['--check', '--no-aur', '--no-flatpak', '--no-snapshot']) or {
+		panic(err)
+	}
+	assert u_opts.check && u_opts.no_aur && u_opts.no_flatpak && u_opts.no_snapshot
+	if _ := parse_update_cmd(['--yes', '--dry-run']) {
+		assert false, '--yes and --dry-run must conflict'
+	}
+	if _ := parse_update_cmd(['--yes', '--check']) {
+		assert false, '--yes and --check must conflict'
+	}
+	assert dispatch(['horneroctl', 'update', '--help']) == 0
+	assert dispatch(['horneroctl', '--quiet', 'update']) == 1
+	assert dispatch(['horneroctl', '--quiet', 'update', '--bogus']) == 2
+	assert dispatch(['horneroctl', '--json', 'update', '--dry-run']) == 0
 }

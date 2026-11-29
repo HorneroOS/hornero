@@ -56,3 +56,18 @@ def test_validator_rejects_bad_claude_or_http_or_shell_meta(tmp_path):
     assert any("claude-desktop" in e for e in errors)
     assert any("http://" in e for e in errors)
     assert any("shell metacharacter" in e for e in errors)
+
+
+def test_validator_rejects_contradictory_deprecated_and_empty_icon(tmp_path):
+    doc = json.loads((ROOT / "catalog" / "apps.v1.json").read_text(encoding="utf-8"))
+    bad = copy.deepcopy(doc)
+    for a in bad["apps"]:
+        if a["id"] == "thunderbird":
+            a["deprecated"] = True
+        if a["id"] == "firefox":
+            a["icon"] = ""
+    p = tmp_path / "bad-flags.json"
+    p.write_text(json.dumps(bad), encoding="utf-8")
+    errors = validator.validate_catalog(catalog_path=p)
+    assert any("thunderbird: deprecated=true" in e for e in errors)
+    assert any("firefox: icon must not be empty" in e for e in errors)

@@ -159,6 +159,44 @@ fn first_existing(paths []string) string {
 	return ''
 }
 
+// ntsync_check reports non-fatal availability of /dev/ntsync (Linux 6.14+
+// Wine/Proton synchronization primitive).
+pub fn ntsync_check(present bool) DoctorCheck {
+	name := 'ntsync'
+	if present {
+		return DoctorCheck{
+			name:   name
+			ok:     true
+			detail: '/dev/ntsync available (kernel NTSYNC Wine/Proton synchronization ready)'
+		}
+	}
+	return DoctorCheck{
+		name:   name
+		ok:     true
+		warn:   true
+		detail: '/dev/ntsync not present (optional; requires Linux 6.14+ ntsync module, Proton falls back to esync/fsync)'
+	}
+}
+
+// controller_hidraw_check reports non-fatal steam-devices udev rule and
+// /dev/hidraw* visibility for controller discovery.
+pub fn controller_hidraw_check(udev_rules_present bool, hidraw_count int) DoctorCheck {
+	name := 'controller-hidraw'
+	if udev_rules_present {
+		return DoctorCheck{
+			name:   name
+			ok:     true
+			detail: 'steam-devices udev rules present; ${hidraw_count} hidraw device(s) visible in /dev (detection is not controller qualification)'
+		}
+	}
+	return DoctorCheck{
+		name:   name
+		ok:     true
+		warn:   true
+		detail: 'steam-devices udev rules not found (/usr/lib/udev/rules.d/60-steam-input.rules); ${hidraw_count} hidraw device(s) in /dev (install steam-devices for controller hidraw permissions)'
+	}
+}
+
 pub fn gaming_probe_checks(sel GamingSelection) []DoctorCheck {
 	mut checks := []DoctorCheck{}
 	mut map_count := 0
@@ -197,6 +235,19 @@ pub fn gaming_probe_checks(sel GamingSelection) []DoctorCheck {
 			'gamemoderun is installed but libgamemodeauto is missing'
 		}
 	}
+	checks << ntsync_check(os.exists('/dev/ntsync'))
+	steam_udev := first_existing([
+		'/usr/lib/udev/rules.d/60-steam-input.rules',
+		'/usr/lib/udev/rules.d/60-steam-vr.rules',
+		'/etc/udev/rules.d/60-steam-input.rules',
+	])
+	mut hidraw_count := 0
+	for entry in os.ls('/dev') or { []string{} } {
+		if entry.starts_with('hidraw') {
+			hidraw_count++
+		}
+	}
+	checks << controller_hidraw_check(steam_udev.len > 0, hidraw_count)
 	return checks
 }
 

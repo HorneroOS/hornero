@@ -1,6 +1,7 @@
 module hornero_core
 
 import os
+import x.json2
 
 // terminal_doctor_checks keeps terminal health deterministic and separately
 // reports whether a supported choice exists and whether the Shell default can
@@ -267,4 +268,340 @@ pub fn doctor_result(checks []DoctorCheck) CommandResult {
 		message: lines.join('\n')
 		data:    data
 	}
+}
+
+pub struct DoctorOptions {
+pub:
+	all     bool
+	fix     bool
+	dry_run bool
+	yes     bool
+}
+
+struct DoctorDomainSummary {
+	domain  string
+	command string
+	ok      bool
+	message string
+}
+
+fn doctor_domain_applicable() (bool, bool) {
+	prof := system_profile_result()
+	edition := prof.data['edition']
+	_, gaming_present, gaming_err := gaming_selection_state()
+	include_gaming := edition == 'gaming' || gaming_present || gaming_err.len > 0
+		|| os.is_file(gaming_selection_file())
+	mut studio_present := false
+	if _, sp := load_studio_selection() {
+		studio_present = sp
+	}
+	include_studio := edition == 'studio' || studio_present || os.is_file(studio_selection_file())
+	return include_gaming, include_studio
+}
+
+// doctor_all_result aggregates the core desktop doctor with domain doctors
+// (recovery, store, bluetooth, and gaming/studio when applicable).
+pub fn doctor_all_result() CommandResult {
+	include_gaming, include_studio := doctor_domain_applicable()
+	return doctor_all_result_for(include_gaming, include_studio)
+}
+
+pub fn doctor_all_result_for(include_gaming bool, include_studio bool) CommandResult {
+	mut entries := []DoctorDomainSummary{}
+	core_res := doctor_result(run_doctor())
+	entries << DoctorDomainSummary{
+		domain:  'desktop'
+		command: core_res.command
+		ok:      core_res.ok
+		message: core_res.message
+	}
+	for item in [
+		['recovery', 'recovery doctor'],
+		['store', 'store doctor'],
+		['bluetooth', 'bluetooth doctor'],
+	] {
+		domain := item[0]
+		res := match domain {
+			'recovery' { recovery_doctor_result() }
+			'store' { store_doctor_result() }
+			else { bluetooth_doctor_result() }
+		}
+		entries << DoctorDomainSummary{
+			domain:  domain
+			command: res.command
+			ok:      res.ok
+			message: res.message
+		}
+	}
+	if include_gaming {
+		res := gaming_doctor_result()
+		entries << DoctorDomainSummary{
+			domain:  'gaming'
+			command: res.command
+			ok:      res.ok
+			message: res.message
+		}
+	}
+	if include_studio {
+		res := studio_doctor_result()
+		entries << DoctorDomainSummary{
+			domain:  'studio'
+			command: res.command
+			ok:      res.ok
+			message: res.message
+		}
+	}
+
+	mut lines := []string{}
+	mut failed_domains := []string{}
+	mut domains := []string{}
+	mut data := {
+		'mode':            'all'
+		'gaming_included': include_gaming.str()
+		'studio_included': include_studio.str()
+	}
+	for e in entries {
+		domains << e.domain
+		if !e.ok {
+			failed_domains << e.domain
+		}
+		data['domain.${e.domain}'] = if e.ok { 'ok' } else { 'fail' }
+		lines << '== ${e.domain} (${if e.ok { 'ok' } else { 'FAIL' }}) =='
+		lines << redact_secrets(e.message)
+	}
+	passed := entries.len - failed_domains.len
+	lines << 'doctor --all: ${passed}/${entries.len} domains passed (${domains.join(', ')})'
+	data['domains'] = domains.join(',')
+	data['domain_count'] = entries.len.str()
+	data['passed_domains'] = passed.str()
+	data['failed_domains'] = failed_domains.join(',')
+	data['reports'] = json2.encode(entries, escape_unicode: true)
+	return CommandResult{
+		command: 'doctor'
+		ok:      failed_domains.len == 0
+		message: lines.join('\n')
+		data:    data
+	}
+}
+
+struct PlannedFix {
+	id           string
+	reason       string
+	prog         string
+	args         []string
+	command_line string
+}
+
+fn resolve_seed_user_bin() string {
+	env := os.getenv('HORNERO_SEED_USER_BIN')
+	if env.len > 0 {
+		return env
+	}
+	pack_env := os.getenv('HORNERO_PACKAGED_SEED_BIN')
+	if pack_env.len > 0 {
+		return pack_env
+	}
+	return '/usr/share/hornero/seed-user.sh'
+}
+
+fn resolve_hornero_appearance_bin() string {
+	env := os.getenv('HORNERO_APPEARANCE_BIN')
+	if env.len > 0 {
+		return env
+	}
+	return find_on_path('hornero-appearance')
+}
+
+fn resolve_flathub_ensure_bin() string {
+	env := os.getenv('HORNERO_FLATHUB_ENSURE_BIN')
+	if env.len > 0 {
+		return env
+	}
+	return find_on_path('hornero-flathub-ensure')
+}
+
+fn flatpak_has_flathub_remote(fp string) bool {
+	if fp.len == 0 {
+		return false
+	}
+	rem := run_exec(ExecSpec{
+		prog:        fp
+		args:        ['remotes', '--columns=name']
+		timeout_sec: 5
+	})
+	if !rem.ok {
+		return false
+	}
+	for line in rem.output.split_into_lines() {
+		fields := line.fields()
+		if fields.len > 0 && fields[0] == 'flathub' {
+			return true
+		}
+	}
+	return false
+}
+
+fn plan_doctor_fixes() []PlannedFix {
+	mut fixes := []PlannedFix{}
+	p := resolve_paths()
+	cfg := shell_config_file(p)
+	wp_ptr := resolve_wallpaper_pointer_file()
+	if !os.is_file(cfg) || !os.is_file(wp_ptr) || read_wallpaper_pointer().len == 0 {
+		mut reasons := []string{}
+		if !os.is_file(cfg) {
+			reasons << 'Hornero user config missing (${cfg})'
+		}
+		if !os.is_file(wp_ptr) || read_wallpaper_pointer().len == 0 {
+			reasons << 'wallpaper pointer missing (${wp_ptr})'
+		}
+		seed_bin := resolve_seed_user_bin()
+		seed_args := ['--dest', os.home_dir()]
+		fixes << PlannedFix{
+			id:           'seed-user'
+			reason:       reasons.join('; ')
+			prog:         seed_bin
+			args:         seed_args
+			command_line: command_line(seed_bin, seed_args)
+		}
+	}
+
+	scheme_path := signal_scheme_file()
+	if _ := read_signal_scheme() {
+	} else {
+		app_bin := resolve_hornero_appearance_bin()
+		app_prog := if app_bin.len > 0 { app_bin } else { 'hornero-appearance' }
+		app_args := ['theme', 'apply', signal_default_theme_id]
+		fixes << PlannedFix{
+			id:           'signal-scheme'
+			reason:       'signal/scheme.json missing or invalid (${scheme_path})'
+			prog:         app_bin
+			args:         app_args
+			command_line: command_line(app_prog, app_args)
+		}
+	}
+
+	fp := resolve_flatpak_bin()
+	if fp.len > 0 && !flatpak_has_flathub_remote(fp) {
+		fh_bin := resolve_flathub_ensure_bin()
+		fh_prog := if fh_bin.len > 0 { fh_bin } else { 'hornero-flathub-ensure' }
+		fixes << PlannedFix{
+			id:           'flathub-remote'
+			reason:       'flatpak is installed but flathub remote is missing'
+			prog:         fh_bin
+			args:         []string{}
+			command_line: command_line(fh_prog, []string{})
+		}
+	}
+	return fixes
+}
+
+// doctor_fix_result plans or applies deterministic, idempotent user-space fixes.
+// Without --yes (or with --dry-run), it reports planned remediations without mutating.
+pub fn doctor_fix_result(opts DoctorOptions) CommandResult {
+	cmd := 'doctor'
+	fixes := plan_doctor_fixes()
+	mut planned_cmds := []string{}
+	mut planned_ids := []string{}
+	for f in fixes {
+		planned_cmds << f.command_line
+		planned_ids << f.id
+	}
+
+	if opts.dry_run {
+		mut lines := []string{}
+		if fixes.len == 0 {
+			lines << 'Dry run: no fixes needed; user-space state is healthy.'
+		} else {
+			lines << 'Dry run: ${fixes.len} planned remediation(s) (no changes made):'
+			for f in fixes {
+				lines << '  [${f.id}] ${f.reason} -> would run: ${f.command_line}'
+			}
+		}
+		return ok_result(cmd, lines.join('\n'), {
+			'mode':          'fix'
+			'dry_run':       'true'
+			'planned_count': fixes.len.str()
+			'planned_ids':   planned_ids.join(',')
+			'planned_fixes': planned_cmds.join('; ')
+		})
+	}
+
+	if !opts.yes {
+		mut lines := [
+			'refusing to apply doctor fixes without --yes (preview with --dry-run).',
+		]
+		if fixes.len == 0 {
+			lines << 'No fixes currently needed.'
+		} else {
+			lines << 'Planned remediation(s) (${fixes.len}):'
+			for f in fixes {
+				lines << '  [${f.id}] ${f.reason} -> ${f.command_line}'
+			}
+		}
+		lines << 'Example: horneroctl doctor --fix --yes'
+		return fail_result_data(cmd, lines.join('\n'), {
+			'mode':          'fix'
+			'requires_yes':  'true'
+			'planned_count': fixes.len.str()
+			'planned_ids':   planned_ids.join(',')
+			'planned_fixes': planned_cmds.join('; ')
+		})
+	}
+
+	if fixes.len == 0 {
+		return ok_result(cmd, 'doctor --fix: nothing to repair; user-space state is already healthy.', {
+			'mode':          'fix'
+			'applied_count': '0'
+			'failed_count':  '0'
+			'planned_count': '0'
+		})
+	}
+
+	mut applied := []string{}
+	mut failed := []string{}
+	mut lines := []string{}
+	for f in fixes {
+		if f.prog.len == 0 || !os.exists(f.prog) {
+			failed << f.id
+			lines << 'FAIL  [${f.id}] executable not found for: ${f.command_line}'
+			continue
+		}
+		rep := run_exec(ExecSpec{
+			prog:        f.prog
+			args:        f.args
+			timeout_sec: 60
+		})
+		if rep.ok {
+			applied << f.id
+			lines << 'ok    [${f.id}] ${rep.command_line}'
+		} else {
+			failed << f.id
+			lines << 'FAIL  [${f.id}] ${rep.command_line} (exit ${rep.exit_code}): ${redact_secrets(rep.output)}'
+		}
+	}
+	lines << 'doctor --fix: ${applied.len} applied, ${failed.len} failed'
+	data := {
+		'mode':          'fix'
+		'planned_count': fixes.len.str()
+		'applied_count': applied.len.str()
+		'applied_ids':   applied.join(',')
+		'failed_count':  failed.len.str()
+		'failed_ids':    failed.join(',')
+		'planned_fixes': planned_cmds.join('; ')
+	}
+	if failed.len > 0 {
+		return fail_result_data(cmd, lines.join('\n'), data)
+	}
+	return ok_result(cmd, lines.join('\n'), data)
+}
+
+// doctor_cmd_result dispatches `horneroctl doctor` options.
+pub fn doctor_cmd_result(opts DoctorOptions) CommandResult {
+	if opts.fix {
+		return doctor_fix_result(opts)
+	}
+	if opts.all {
+		return doctor_all_result()
+	}
+	return doctor_result(run_doctor())
 }

@@ -9,6 +9,7 @@ pkgname=horneroctl-bin
 _reltag=horneroctl-v0.1.0
 pkgver=0.1.0
 pkgrel=1
+epoch=1
 pkgdesc='HorneroOS system CLI (native binary)'
 arch=('x86_64' 'aarch64')
 url='https://github.com/HorneroOS/hornero'

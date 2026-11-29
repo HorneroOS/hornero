@@ -15,6 +15,7 @@ Commands:
   appearance    Hornero Signal appearance (status, sync, doctor, theme, scheme, colors, night-mode, gtk, hyprlock)
   config        Configuration paths, values, validation, snapshots
   package       System packages (check, updates, status, upgrade, deps)
+  update        Unified system update orchestrator (repo, AUR, Flatpak, Btrfs snapshots)
   backup        Config backups (list, schedule, create, restore)
   power         Session power actions (lock, suspend, reboot, shutdown, logout, status)
   lock          Screen lock (now, status)
@@ -74,20 +75,57 @@ Examples:
 '
 		}
 		'doctor' {
-			return 'Usage: horneroctl doctor [--json]
+			return 'Usage: horneroctl doctor [--all] [--fix [--dry-run|--yes]] [--json]
 
 Read-only health checks: a recognized Wayland compositor session
 (Hyprland or Niri), required binaries, shell configuration, installed terminal
 choices, and whether the selected Hornero Shell terminal is available. Never
-changes anything.
+changes anything unless --fix --yes is explicitly passed.
+
+  --all       Aggregate core desktop checks with recovery, store, bluetooth,
+              and gaming/studio domain doctors (when applicable)
+  --fix       Repair deterministic user-space papercuts (seed user config,
+              apply hornero-signal-night when scheme.json is missing/corrupt,
+              ensure flathub remote when flatpak is installed)
+  --dry-run   Preview planned --fix remediations without mutating
+  --yes       Apply planned --fix remediations
 
 Exit codes:
-  0  all checks passed
-  1  one or more checks failed (details in output)
+  0  all checks passed (or dry-run/fixes succeeded)
+  1  one or more checks failed, or --fix refused without --yes
+  2  invalid flags or arguments
 
 Examples:
   horneroctl doctor
-  horneroctl doctor --json
+  horneroctl doctor --all --json
+  horneroctl doctor --fix --dry-run
+  horneroctl doctor --fix --yes
+'
+		}
+		'update' {
+			return 'Usage: horneroctl update [--check|--dry-run|--yes] [--no-aur] [--no-flatpak] [--no-snapshot] [--json]
+
+Unified system update orchestrator across Hornero-owned packages, Arch
+repository packages (pacman -Syu), optional AUR updates (yay/paru -Sua),
+optional Flatpak updates (flatpak update -y), and optional Btrfs/Snapper
+pre/post checkpoints when recovery_probe() confirms Btrfs + /.snapshots +
+/etc/snapper/configs/root.
+
+Reuses pacman lock and 512 MiB disk-space preflight guards before mutating.
+
+  --check        Probe pending updates across lanes and snapshot plan (read-only)
+  --dry-run      Preview the exact update commands and snapshot plan without running them
+  --yes          Execute the system update
+  --no-aur       Skip AUR check/upgrade
+  --no-flatpak   Skip Flatpak check/upgrade
+  --no-snapshot  Skip Btrfs/Snapper pre/post checkpoint creation
+
+Examples:
+  horneroctl update --check
+  horneroctl update --check --json
+  horneroctl update --dry-run
+  horneroctl update --yes
+  horneroctl update --yes --no-aur --no-snapshot
 '
 		}
 		'system' {
@@ -2246,7 +2284,7 @@ Examples:
 pub fn bash_completion() string {
 	return '# horneroctl bash completion
 _horneroctl_completions() {
-  local cur cmds="version doctor shell appearance config package backup power lock hypr plugin hardware bluetooth completion welcome mode wallpaper capture apps store system assistant studio gaming recovery agent github profile playground presenter help"
+  local cur cmds="version doctor shell appearance config package update backup power lock hypr plugin hardware bluetooth completion welcome mode wallpaper capture apps store system assistant studio gaming recovery agent github profile playground presenter help"
   cur="\${COMP_WORDS[COMP_CWORD]}"
   if [ \$COMP_CWORD -eq 1 ]; then
     COMPREPLY=(\$(compgen -W "\$cmds" -- "\$cur"))
@@ -2260,7 +2298,7 @@ pub fn zsh_completion() string {
 	return '#compdef horneroctl
 _horneroctl() {
   local -a cmds
-	cmds=(version doctor shell appearance config package backup power lock hypr plugin hardware bluetooth completion welcome mode wallpaper capture apps store system assistant studio gaming recovery agent github profile playground presenter help)
+	cmds=(version doctor shell appearance config package update backup power lock hypr plugin hardware bluetooth completion welcome mode wallpaper capture apps store system assistant studio gaming recovery agent github profile playground presenter help)
   _describe "command" cmds
 }
 _horneroctl
@@ -2275,6 +2313,7 @@ complete -c horneroctl -f -n __fish_use_subcommand -a shell -d "Shell integratio
 complete -c horneroctl -f -n __fish_use_subcommand -a appearance -d "Appearance controls"
 complete -c horneroctl -f -n __fish_use_subcommand -a config -d "Configuration"
 complete -c horneroctl -f -n __fish_use_subcommand -a package -d "Package updates"
+complete -c horneroctl -f -n __fish_use_subcommand -a update -d "Unified system update"
 complete -c horneroctl -f -n __fish_use_subcommand -a backup -d "Backups"
 complete -c horneroctl -f -n __fish_use_subcommand -a power -d "Power actions"
 complete -c horneroctl -f -n __fish_use_subcommand -a lock -d "Screen lock"

@@ -78,6 +78,115 @@ pub:
 	yes     bool
 }
 
+// PkexecContext captures whether privilege elevation via pkexec can prompt
+// interactively (controlling TTY or desktop Polkit agent) or is already root.
+pub struct PkexecContext {
+pub:
+	is_root         bool
+	has_tty         bool
+	has_display     bool
+	pkexec_override bool
+}
+
+// probe_pkexec_context inspects the current process elevation environment.
+// HORNERO_FORCE_NO_TTY=1 forces non-TTY detection for deterministic tests.
+pub fn probe_pkexec_context() PkexecContext {
+	force_no_tty := os.getenv('HORNERO_FORCE_NO_TTY') == '1'
+	return PkexecContext{
+		is_root:         os.geteuid() == 0
+		has_tty:         !force_no_tty && os.is_atty(0) > 0
+		has_display:     os.getenv('DISPLAY').len > 0 || os.getenv('WAYLAND_DISPLAY').len > 0
+		pkexec_override: os.getenv('HORNERO_PKEXEC_BIN').len > 0
+	}
+}
+
+// pkexec_elevation_blocker_result returns a structured failure when non-root
+// pkexec elevation is attempted without a TTY or Polkit desktop session.
+pub fn pkexec_elevation_blocker_result(ctx PkexecContext, cmd string, example_cmd string) ?CommandResult {
+	if ctx.is_root || ctx.pkexec_override || ctx.has_tty || ctx.has_display {
+		return none
+	}
+	reason := 'non-interactive session without a controlling TTY or Polkit desktop session (DISPLAY/WAYLAND_DISPLAY unset)'
+	sudo_hint := 'sudo ${example_cmd}'
+	hint := 'Run with `${sudo_hint}` or inside an interactive desktop session with a Polkit authentication agent.'
+	msg := 'cannot elevate privileges via pkexec: ${reason}.\nHint: ${hint}'
+	return fail_result_data(cmd, msg, {
+		'error_code':       'elevation.no_tty_or_polkit'
+		'elevation_method': 'pkexec'
+		'reason':           reason
+		'sudo_hint':        sudo_hint
+		'hint':             hint
+	})
+}
+
+// is_pkexec_elevation_failure detects pkexec authentication/TTY failures
+// (e.g. exit 127 with "/dev/tty: No such device or address" or missing Polkit agent).
+pub fn is_pkexec_elevation_failure(exit_code int, output string) bool {
+	if output.contains('/dev/tty: No such device or address')
+		|| output.contains('No authentication agent')
+		|| output.contains('No session for cookie')
+		|| output.contains('Error executing command as another user: Not authorized') {
+		return true
+	}
+	if exit_code == 127 && (output.contains('/dev/tty')
+		|| output.contains('polkit')
+		|| output.contains('pkexec')
+		|| output.contains('Authorization')
+		|| output.contains('Not authorized')
+		|| output.trim_space().len == 0) {
+		return true
+	}
+	return false
+}
+
+// pkexec_failure_result maps a pkexec TTY/Polkit failure report into a
+// structured CommandResult recommending `sudo horneroctl ...` or a desktop session.
+pub fn pkexec_failure_result(cmd string, example_cmd string, rep ExecReport) ?CommandResult {
+	if rep.ok || !is_pkexec_elevation_failure(rep.exit_code, rep.output) {
+		return none
+	}
+	reason := if rep.output.len > 0 {
+		'pkexec failed (exit ${rep.exit_code}): ${rep.output}'
+	} else {
+		'pkexec failed (exit ${rep.exit_code}) without a controlling TTY or Polkit agent'
+	}
+	sudo_hint := 'sudo ${example_cmd}'
+	hint := 'Run with `${sudo_hint}` or inside an interactive desktop session with a Polkit authentication agent.'
+	msg := 'cannot elevate privileges via pkexec: ${reason}.\nHint: ${hint}'
+	return fail_result_data(cmd, msg, {
+		'error_code':       'elevation.no_tty_or_polkit'
+		'elevation_method': 'pkexec'
+		'exit_code':        rep.exit_code.str()
+		'reason':           reason
+		'sudo_hint':        sudo_hint
+		'hint':             hint
+	})
+}
+
+fn resolve_pkexec_for_exec(cmd string, leaf string, example_cmd string, dry_run bool) (string, ?CommandResult) {
+	if !dry_run && os.geteuid() == 0 && os.getenv('HORNERO_PKEXEC_BIN').len == 0 {
+		return '', none
+	}
+	pkexec := pkexec_or_fail(leaf, dry_run) or {
+		return '', fail_result(cmd, err.msg())
+	}
+	if !dry_run {
+		if blocked := pkexec_elevation_blocker_result(probe_pkexec_context(), cmd, example_cmd) {
+			return '', blocked
+		}
+	}
+	return pkexec, none
+}
+
+fn build_privileged_exec(pkexec string, prog string, args []string) (string, []string) {
+	if pkexec.len == 0 {
+		return prog, args
+	}
+	mut wrapped := [prog]
+	wrapped << args
+	return pkexec, wrapped
+}
+
 // package_upgrade_report implements `package upgrade` (privileged):
 // the full system upgrade via polkit. Mutating: needs --yes;
 // --dry-run only previews.
@@ -85,24 +194,24 @@ pub fn package_upgrade_report(opts PackageUpgradeOptions) CommandResult {
 	if !opts.yes && !opts.dry_run {
 		return fail_result('package upgrade', 'refusing to upgrade the system without --yes (preview with --dry-run).\nExample: horneroctl package upgrade --dry-run')
 	}
-	pkexec := pkexec_or_fail('upgrade', opts.dry_run) or {
-		return fail_result('package upgrade', err.msg())
+	pkexec, elev_err := resolve_pkexec_for_exec('package upgrade', 'upgrade', 'horneroctl package upgrade --yes',
+		opts.dry_run)
+	if err_res := elev_err {
+		return err_res
 	}
 	pacman := pacman_or_fail('upgrade', opts.dry_run) or {
 		return fail_result('package upgrade', err.msg())
 	}
 	if !opts.dry_run {
-		if os.getenv('HORNERO_PKEXEC_BIN').len == 0 && os.is_atty(0) == 0 {
-			return fail_result('package upgrade', 'interactive terminal required for `pkexec pacman -Syu`: run `horneroctl package upgrade --yes` inside a terminal.')
-		}
 		blocker := upgrade_preflight_blocker()
 		if blocker.len > 0 {
 			return fail_result('package upgrade', 'preflight refused: ${blocker}')
 		}
 	}
+	exec_prog, exec_args := build_privileged_exec(pkexec, pacman, ['-Syu'])
 	rep := run_exec(ExecSpec{
-		prog:    pkexec
-		args:    [pacman, '-Syu']
+		prog:    exec_prog
+		args:    exec_args
 		dry_run: opts.dry_run
 	})
 	if opts.dry_run {
@@ -127,6 +236,9 @@ pub fn package_upgrade_report(opts PackageUpgradeOptions) CommandResult {
 			message = '${message}\nReboot required: ${reboot_reason}'
 		}
 		return ok_result('package upgrade', message, data)
+	}
+	if elev_fail := pkexec_failure_result('package upgrade', 'horneroctl package upgrade --yes', rep) {
+		return elev_fail
 	}
 	return fail_result('package upgrade', 'backend failed (exit ${rep.exit_code}):\n${rep.output}')
 }
@@ -295,16 +407,21 @@ pub fn package_deps_install_report(opts PackageDepsOptions) CommandResult {
 			repo << d.pkg
 		}
 	}
-	pkexec := pkexec_or_fail('deps', opts.dry_run) or {
-		return fail_result('package deps', err.msg())
+	example_cmd := 'horneroctl package deps --compositor ${compositor} --install --yes'
+	pkexec, elev_err := resolve_pkexec_for_exec('package deps', 'deps', example_cmd, opts.dry_run)
+	if err_res := elev_err {
+		return err_res
 	}
 	pacman := pacman_or_fail('deps', opts.dry_run) or {
 		return fail_result('package deps', err.msg())
 	}
 	mut steps := [][]string{}
 	if repo.len > 0 {
-		mut step := [pkexec, pacman, '-S', '--needed']
-		step << repo
+		mut pac_args := ['-S', '--needed']
+		pac_args << repo
+		exec_prog, exec_args := build_privileged_exec(pkexec, pacman, pac_args)
+		mut step := [exec_prog]
+		step << exec_args
 		steps << step
 	}
 	mut aur_manual := ''
@@ -344,6 +461,9 @@ pub fn package_deps_install_report(opts PackageDepsOptions) CommandResult {
 			args: s[1..]
 		})
 		if !rep.ok {
+			if elev_fail := pkexec_failure_result('package deps', example_cmd, rep) {
+				return elev_fail
+			}
 			return fail_result('package deps', 'backend failed (exit ${rep.exit_code}):\n${rep.output}')
 		}
 	}
