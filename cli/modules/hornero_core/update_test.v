@@ -62,7 +62,7 @@ fn test_update_dry_run_respects_flags_and_snapshot_plan() {
 	defer {
 		update_test_restore_env(saved)
 	}
-	os.setenv('HORNERO_PKEXEC_BIN', '/usr/bin/pkexec', true)
+	os.setenv('HORNERO_PKEXEC_BIN', '/opt/custom/bin/pkexec', true)
 	os.setenv('HORNERO_PACMAN_BIN', '/usr/bin/pacman', true)
 	os.setenv('HORNERO_AUR_HELPER_BIN', '/usr/bin/yay', true)
 	os.setenv('HORNERO_FLATPAK_BIN', '/usr/bin/flatpak', true)
@@ -81,11 +81,11 @@ fn test_update_dry_run_respects_flags_and_snapshot_plan() {
 	assert r.ok
 	assert r.data['dry_run'] == 'true'
 	assert r.data['snapshot_planned'] == 'true'
-	assert r.data['planned_commands'].contains('snapper create --type pre --cleanup-algorithm number')
-	assert r.data['planned_commands'].contains('pacman -Syu --noconfirm')
+	assert r.data['planned_commands'].contains('/opt/custom/bin/pkexec /usr/bin/snapper create --type pre --cleanup-algorithm number')
+	assert r.data['planned_commands'].contains('/opt/custom/bin/pkexec /usr/bin/pacman -Syu --noconfirm')
 	assert r.data['planned_commands'].contains('yay -Sua --noconfirm')
 	assert r.data['planned_commands'].contains('flatpak update -y')
-	assert r.data['planned_commands'].contains('snapper create --type post')
+	assert r.data['planned_commands'].contains('/opt/custom/bin/pkexec /usr/bin/snapper create --type post')
 
 	r_skip := update_report_with(UpdateOptions{
 		dry_run:     true

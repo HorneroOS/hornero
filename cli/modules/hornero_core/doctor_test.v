@@ -167,3 +167,16 @@ fn test_doctor_fix_gating_dry_run_and_apply() {
 	assert clean.ok
 	assert clean.data['planned_count'] == '0'
 }
+
+fn test_doctor_fix_packaged_bin_fallbacks() {
+	saved := doctor_test_save_env(['PATH', 'HORNERO_APPEARANCE_BIN', 'HORNERO_FLATHUB_ENSURE_BIN'])
+	defer {
+		doctor_test_restore_env(saved)
+	}
+	os.unsetenv('HORNERO_APPEARANCE_BIN')
+	os.unsetenv('HORNERO_FLATHUB_ENSURE_BIN')
+	os.setenv('PATH', '/nonexistent-hornero-bin-dir', true)
+
+	assert resolve_hornero_appearance_bin() == '/usr/share/hornero/bin/hornero-appearance'
+	assert resolve_flathub_ensure_bin() == '/usr/share/hornero/bin/hornero-flathub-ensure'
+}

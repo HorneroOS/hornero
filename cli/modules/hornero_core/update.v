@@ -114,19 +114,30 @@ fn update_check_or_dry_run_result(opts UpdateOptions, probe RecoveryProbe) Comma
 
 	if opts.dry_run {
 		mut planned := []string{}
-		if snap_plan.would_snapshot {
-			planned << command_line('pkexec', [snap_plan.snapper_bin, 'create', '--type', 'pre',
-				'--cleanup-algorithm', 'number', '--print-number', '--description', 'horneroctl update'])
-		}
 		pacman := resolve_pacman_bin()
 		pacman_prog := if pacman.len > 0 { pacman } else { 'pacman' }
 		pkexec := resolve_pkexec_bin()
 		pkexec_prog := if pkexec.len > 0 { pkexec } else { 'pkexec' }
-		if os.geteuid() == 0 && os.getenv('HORNERO_PKEXEC_BIN').len == 0 {
-			planned << command_line(pacman_prog, ['-Syu', '--noconfirm'])
+		priv_pkexec := if os.geteuid() == 0 && os.getenv('HORNERO_PKEXEC_BIN').len == 0 {
+			''
 		} else {
-			planned << command_line(pkexec_prog, [pacman_prog, '-Syu', '--noconfirm'])
+			pkexec_prog
 		}
+		if snap_plan.would_snapshot {
+			pre_prog, pre_args := build_privileged_exec(priv_pkexec, snap_plan.snapper_bin, [
+				'create',
+				'--type',
+				'pre',
+				'--cleanup-algorithm',
+				'number',
+				'--print-number',
+				'--description',
+				'horneroctl update',
+			])
+			planned << command_line(pre_prog, pre_args)
+		}
+		pac_prog, pac_args := build_privileged_exec(priv_pkexec, pacman_prog, ['-Syu', '--noconfirm'])
+		planned << command_line(pac_prog, pac_args)
 		aur_helper := if opts.no_aur { '' } else { resolve_aur_helper_bin() }
 		aur_status := if opts.no_aur {
 			'skipped'
@@ -146,8 +157,16 @@ fn update_check_or_dry_run_result(opts UpdateOptions, probe RecoveryProbe) Comma
 			'unavailable'
 		}
 		if snap_plan.would_snapshot {
-			planned << command_line('pkexec', [snap_plan.snapper_bin, 'create', '--type', 'post',
-				'--cleanup-algorithm', 'number', '--description', 'horneroctl update (post)'])
+			post_prog, post_args := build_privileged_exec(priv_pkexec, snap_plan.snapper_bin, [
+				'create',
+				'--type',
+				'post',
+				'--cleanup-algorithm',
+				'number',
+				'--description',
+				'horneroctl update (post)',
+			])
+			planned << command_line(post_prog, post_args)
 		}
 
 		mut lines := ['Dry run: horneroctl update plan (no changes made)']
