@@ -2733,6 +2733,7 @@ fn run_capture(args []string, mode hornero_core.RenderMode) int {
 		'ocr' {
 			return render(hornero_core.capture_ocr_report(hornero_core.CaptureOcrOptions{
 				lang:    opts.lang
+				file:    opts.file
 				region:  opts.region
 				dry_run: opts.dry_run
 				yes:     opts.yes
