@@ -8,11 +8,16 @@ import x.json2
 // Low-level helpers for Hornero Chromatic: appearance lock, fsynced atomic
 // writes, hashes and small JSON builders. No policy lives here.
 
+#include <errno.h>
+#include <signal.h>
+#include <stdio.h>
 #include <sys/file.h>
 #include <unistd.h>
 
 fn C.flock(fd int, operation int) int
 fn C.fsync(fd int) int
+fn C.kill(pid int, sig int) int
+fn C.rename(old &char, new &char) int
 
 const lock_ex = 2
 const lock_nb = 4
@@ -43,17 +48,81 @@ fn write_file_synced(path string, content string) ! {
 	f.close()
 }
 
+// cleanup_stale_chromatic_temps removes orphaned `.<file>.chromatic.<pid>[.<idx>].tmp`
+// files in path's parent directory when the owning process is no longer alive.
+fn cleanup_stale_chromatic_temps(path string) {
+	dir := os.dir(path)
+	prefix := '.${os.file_name(path)}.chromatic.'
+	entries := os.ls(dir) or { return }
+	self_pid := os.getpid()
+	for entry in entries {
+		if !entry.starts_with(prefix) || !entry.ends_with('.tmp') {
+			continue
+		}
+		rest := entry[prefix.len..entry.len - '.tmp'.len]
+		pid_str := rest.all_before('.')
+		if pid_str.len == 0 || !pid_str.bytes().all(it >= `0` && it <= `9`) {
+			continue
+		}
+		pid := pid_str.int()
+		if pid <= 0 || pid == self_pid {
+			continue
+		}
+		if C.kill(pid, 0) != 0 && int(C.errno) == C.ESRCH {
+			os.rm(os.join_path(dir, entry)) or {}
+		}
+	}
+}
+
+// replace_file_atomic atomically replaces path with tmp via C.rename, avoiding
+// V os.rename's directory-nesting rewrite and preserving the real POSIX errno.
+// Empty accidental directories at path are removed before retry, and EXDEV
+// falls back to a synced same-directory staging file.
+fn replace_file_atomic(tmp string, path string) ! {
+	if C.rename(&char(tmp.str), &char(path.str)) == 0 {
+		return
+	}
+	mut err_no := int(C.errno)
+	if os.is_dir(path) && !os.is_link(path) {
+		if _ := os.rmdir(path) {
+			if C.rename(&char(tmp.str), &char(path.str)) == 0 {
+				return
+			}
+			err_no = int(C.errno)
+		}
+	}
+	if err_no == C.EXDEV {
+		data := os.read_file(tmp) or {
+			return error('cannot replace ${path}: ${err.msg()}')
+		}
+		fallback_tmp := os.join_path(os.dir(path), '.${os.file_name(path)}.chromatic.exdev.${os.getpid()}.tmp')
+		write_file_synced(fallback_tmp, data) or {
+			os.rm(fallback_tmp) or {}
+			return err
+		}
+		if C.rename(&char(fallback_tmp.str), &char(path.str)) == 0 {
+			os.rm(tmp) or {}
+			return
+		}
+		ex_err := int(C.errno)
+		os.rm(fallback_tmp) or {}
+		return error('cannot replace ${path}: failed to rename ${tmp} to ${path} (${os.posix_get_error_msg(ex_err)})')
+	}
+	return error('cannot replace ${path}: failed to rename ${tmp} to ${path} (${os.posix_get_error_msg(err_no)})')
+}
+
 // write_atomic_synced is write_file_atomic plus fsync of the temp file.
 fn write_atomic_synced(path string, content string) ! {
 	os.mkdir_all(os.dir(path)) or { return error('cannot create ${os.dir(path)}: ${err.msg()}') }
+	cleanup_stale_chromatic_temps(path)
 	tmp := os.join_path(os.dir(path), '.${os.file_name(path)}.chromatic.${os.getpid()}.tmp')
 	write_file_synced(tmp, content) or {
 		os.rm(tmp) or {}
 		return err
 	}
-	os.rename(tmp, path) or {
+	replace_file_atomic(tmp, path) or {
 		os.rm(tmp) or {}
-		return error('cannot replace ${path}: ${err.msg()}')
+		return err
 	}
 }
 
