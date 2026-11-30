@@ -1293,13 +1293,14 @@ Examples:
 		'wallpaper download' {
 			return 'Usage: horneroctl wallpaper download <url> [--name <slug>] [--dest <dir>] [--dry-run|--yes] [--json]
 
-Download a discovered wallpaper over HTTPS into ~/.local/share/hornero/wallpapers/discovered/
-(or --dest). Enforces strict HTTPS-only URLs, an allowed-host allowlist
-(upload.wikimedia.org, w.wallhaven.cc, th.wallhaven.cc), a 25 MiB size cap,
-and PNG/JPEG/WebP magic-byte verification.
+Download a discovered wallpaper over HTTPS into \$XDG_DATA_HOME/hornero/wallpapers/discovered/
+(falling back to ~/.local/share/hornero/wallpapers/discovered/; override root
+with HORNERO_WALLPAPERS_DIR or pass --dest). Enforces strict HTTPS-only URLs,
+an allowed-host allowlist (upload.wikimedia.org, w.wallhaven.cc, th.wallhaven.cc),
+a 25 MiB size cap, and PNG/JPEG/WebP magic-byte verification.
 
   --name <slug>     Optional safe filename slug (no path separators or ..)
-  --dest <dir>      Destination directory (defaults to ~/.local/share/hornero/wallpapers/discovered)
+  --dest <dir>      Destination directory (defaults to \$XDG_DATA_HOME/hornero/wallpapers/discovered)
   --dry-run         Validate URL/paths and preview without downloading
   --yes             Confirm writing the downloaded file to disk
 

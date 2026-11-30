@@ -8,17 +8,20 @@ fn wp_disc_setup() string {
 	os.rmdir_all(base) or {}
 	os.mkdir_all(base + '/data') or { assert false }
 	os.mkdir_all(base + '/state/hornero/wallpaper') or { assert false }
+	os.mkdir_all(base + '/config') or { assert false }
 	os.mkdir_all(base + '/bin') or { assert false }
 	os.setenv('XDG_DATA_HOME', base + '/data', true)
 	os.setenv('XDG_STATE_HOME', base + '/state', true)
+	os.setenv('XDG_CONFIG_HOME', base + '/config', true)
 	os.unsetenv('HORNERO_WALLPAPERS_DIR')
 	os.unsetenv('HORNERO_CURL_BIN')
+	os.unsetenv('HORNERO_CHROMATIC_BIN')
 	return base
 }
 
 fn wp_disc_teardown() {
-	for k in ['XDG_DATA_HOME', 'XDG_STATE_HOME', 'HORNERO_WALLPAPERS_DIR',
-		'HORNERO_WALLPAPER_POINTER_FILE', 'HORNERO_CURL_BIN'] {
+	for k in ['XDG_DATA_HOME', 'XDG_STATE_HOME', 'XDG_CONFIG_HOME', 'HORNERO_WALLPAPERS_DIR',
+		'HORNERO_WALLPAPER_POINTER_FILE', 'HORNERO_CURL_BIN', 'HORNERO_CHROMATIC_BIN'] {
 		os.unsetenv(k)
 	}
 	os.rmdir_all('/tmp/hx-wallpaper-discover-test') or {}
@@ -167,7 +170,7 @@ fn test_parse_wikimedia_discover_json_fixture() {
 	assert arr_items.len == 1
 	assert arr_items[0].id == '77'
 	assert arr_items[0].author == 'Unknown'
-	assert arr_items[0].license == 'Wikimedia Commons'
+	assert arr_items[0].license == 'Unknown'
 
 	// Empty Wikimedia search returns empty slice without error
 	empty := parse_wikimedia_discover_json('{"batchcomplete":""}', 0, 10) or {
@@ -254,7 +257,7 @@ fn test_parse_wallhaven_discover_json_fixture() {
 	assert items[0].image_url == 'https://w.wallhaven.cc/full/8o/wallhaven-8o29wy.jpg'
 	assert items[0].source_url == 'https://wallhaven.cc/w/8o29wy'
 	assert items[0].author == 'Wallhaven'
-	assert items[0].license == 'Wallhaven SFW'
+	assert items[0].license == 'Unknown'
 	assert items[0].width == 3840
 	assert items[0].height == 2160
 	assert items[0].source == 'wallhaven'
@@ -418,6 +421,7 @@ fn test_discover_and_download_offline_stub_and_local_offline_safety() {
 	assert !no_yes.ok
 	assert no_yes.message.contains('--yes')
 
+	os.setenv('HORNERO_CURL_BIN', '/nonexistent-curl-hornero-test', true)
 	dr_dl := wallpaper_download_report(WallpaperDownloadOptions{
 		url:     'https://w.wallhaven.cc/full/wh/wallhaven-wh1.jpg'
 		name:    'andes-peak'
@@ -425,6 +429,7 @@ fn test_discover_and_download_offline_stub_and_local_offline_safety() {
 	})
 	assert dr_dl.ok, dr_dl.message
 	assert dr_dl.data['path'] == base + '/data/hornero/wallpapers/discovered/andes-peak.jpg'
+	assert !os.exists(base + '/data/hornero/wallpapers/discovered')
 
 	// Stub curl writing valid PNG magic bytes -> saved to discovered/andes-peak.png
 	stub_png := wp_write_stub_curl(base + '/bin', 'curl-png.sh', '#!/bin/sh\nout=""\nwhile [ "\$#" -gt 0 ]; do\n  if [ "\$1" = "-o" ]; then out="\$2"; shift 2; continue; fi\n  shift\ndone\nprintf "\\211PNG\\r\\n\\032\\nFAKEPNG" > "\$out"\n')

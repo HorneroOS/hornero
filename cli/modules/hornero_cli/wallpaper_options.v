@@ -172,7 +172,7 @@ pub fn parse_wallpaper_cmd(args []string) !WallpaperCmdOptions {
 	}
 	match action {
 		'set' {
-			if positionals.len == 0 {
+			if positionals.len == 0 || positionals[0].len == 0 {
 				return error('missing wallpaper path.\nExample: horneroctl wallpaper set ~/wall.jpg --dry-run')
 			}
 			if positionals.len > 1 {
@@ -198,6 +198,9 @@ pub fn parse_wallpaper_cmd(args []string) !WallpaperCmdOptions {
 			query := positionals.join(' ').trim_space()
 			if query.len == 0 {
 				return error('missing search query.\nExample: ${ex}')
+			}
+			if source != 'wallhaven' && color.len > 0 {
+				return error('--color filter is only supported with --source wallhaven.\nExample: horneroctl wallpaper discover "abstract" --source wallhaven --color ${color} --json')
 			}
 			return WallpaperCmdOptions{
 				action:    action

@@ -1,6 +1,7 @@
 module hornero_core
 
 import os
+import time
 import x.json2
 
 pub const wallpaper_discover_default_limit = 20
@@ -241,7 +242,7 @@ fn parse_wikimedia_page(page map[string]json2.Any, min_width int) ?WikimediaInde
 	} else if lic_long.len > 0 {
 		lic_long
 	} else {
-		'Wikimedia Commons'
+		'Unknown'
 	}
 	return WikimediaIndexedItem{
 		index: wp_json_int(page, 'index')
@@ -404,7 +405,7 @@ pub fn parse_wallhaven_discover_json(raw string, min_width int, limit int) ![]Wa
 			image_url:  image_url
 			source_url: source_url
 			author:     'Wallhaven'
-			license:    'Wallhaven SFW'
+			license:    'Unknown'
 			width:      width
 			height:     height
 			source:     'wallhaven'
@@ -612,6 +613,9 @@ pub fn wallpaper_discover_report(opts WallpaperDiscoverOptions) CommandResult {
 	}
 	limit := clamp_discover_limit(opts.limit)
 	_ := normalize_hex_color(opts.color) or { return fail_result(cmd, err.msg()) }
+	if source != 'wallhaven' && opts.color.trim_space().len > 0 {
+		return fail_result(cmd, '--color filter is only supported with --source wallhaven')
+	}
 	api_url := if source == 'wallhaven' {
 		build_wallhaven_discover_url(opts) or { return fail_result(cmd, err.msg()) }
 	} else {
@@ -622,9 +626,9 @@ pub fn wallpaper_discover_report(opts WallpaperDiscoverOptions) CommandResult {
 		return fail_result(cmd, 'curl binary not found; cannot query ${source} API')
 	}
 	prog := if curl.len > 0 { curl } else { 'curl' }
-	args := ['-fsSL', '--proto', '=https', '--proto-redir', '=https', '--max-redirs', '3',
-		'--connect-timeout', '5', '--max-time', wallpaper_discover_timeout_sec.str(), '--max-filesize',
-		wallpaper_discover_max_bytes.str(), '-A', wallpaper_user_agent, api_url]
+	args := ['--disable', '-fsSL', '--proto', '=https', '--proto-redir', '=https', '--max-redirs',
+		'3', '--connect-timeout', '5', '--max-time', wallpaper_discover_timeout_sec.str(),
+		'--max-filesize', wallpaper_discover_max_bytes.str(), '-A', wallpaper_user_agent, api_url]
 	rep := run_exec(ExecSpec{
 		prog:        prog
 		args:        args
@@ -644,6 +648,9 @@ pub fn wallpaper_discover_report(opts WallpaperDiscoverOptions) CommandResult {
 	}
 	if !rep.ok {
 		return fail_result(cmd, 'wallpaper discover failed (${source}): ${rep.output}')
+	}
+	if rep.output.len > wallpaper_discover_max_bytes {
+		return fail_result(cmd, 'wallpaper discover response exceeds 4 MiB limit (${rep.output.len} bytes)')
 	}
 	items := if source == 'wallhaven' {
 		parse_wallhaven_discover_json(rep.output, opts.min_width, limit) or {
@@ -686,10 +693,13 @@ pub fn wallpaper_download_report(opts WallpaperDownloadOptions) CommandResult {
 		return fail_result(cmd, 'curl binary not found; cannot download wallpaper')
 	}
 	prog := if curl.len > 0 { curl } else { 'curl' }
-	stage_path := os.join_path(dest_dir, '.hornero-dl-${os.getpid()}.tmp')
-	args := ['-fsSL', '--proto', '=https', '--proto-redir', '=https', '--max-redirs', '3',
-		'--connect-timeout', '5', '--max-time', wallpaper_download_timeout_sec.str(), '--max-filesize',
-		wallpaper_download_max_bytes.str(), '-A', wallpaper_user_agent, '-o', stage_path, clean_url]
+	stage_dir := os.join_path(dest_dir, '.hornero-dl-${os.getpid()}-${time.now().unix_nano()}')
+	stage_path := os.join_path(stage_dir, 'payload.tmp')
+	// Do not follow HTTP redirects automatically (-L omitted) so every request
+	// stays strictly on the validated allowlisted host.
+	args := ['--disable', '-fsS', '--proto', '=https', '--connect-timeout', '5', '--max-time',
+		wallpaper_download_timeout_sec.str(), '--max-filesize', wallpaper_download_max_bytes.str(),
+		'-A', wallpaper_user_agent, '-o', stage_path, clean_url]
 	if opts.dry_run {
 		preview_name := wallpaper_apply_ext(slug, wallpaper_guess_ext_from_url(clean_url))
 		preview_path := os.join_path(dest_dir, preview_name)
@@ -716,8 +726,12 @@ pub fn wallpaper_download_report(opts WallpaperDownloadOptions) CommandResult {
 	if os.is_link(dest_dir) {
 		return fail_result(cmd, 'refusing symlink destination directory: ${dest_dir}')
 	}
+	os.mkdir(stage_dir) or {
+		return fail_result(cmd, 'cannot create exclusive staging directory ${stage_dir}: ${err.msg()}')
+	}
+	os.chmod(stage_dir, 0o700) or {}
 	defer {
-		os.rm(stage_path) or {}
+		os.rmdir_all(stage_dir) or {}
 	}
 	rep := run_exec(ExecSpec{
 		prog:        prog
@@ -744,6 +758,9 @@ pub fn wallpaper_download_report(opts WallpaperDownloadOptions) CommandResult {
 	final_path := os.join_path(dest_dir, final_name)
 	if os.is_link(final_path) {
 		return fail_result(cmd, 'refusing to overwrite symbolic link: ${final_path}')
+	}
+	if os.is_dir(final_path) {
+		return fail_result(cmd, 'refusing to overwrite directory: ${final_path}')
 	}
 	os.mv(stage_path, final_path) or {
 		return fail_result(cmd, 'cannot finalize downloaded wallpaper ${final_path}: ${err.msg()}')

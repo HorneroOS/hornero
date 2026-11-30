@@ -598,7 +598,9 @@ fn test_dispatch_wallpaper_discover_and_download_flags() {
 	}
 	assert dispatch(['horneroctl', '--quiet', 'wallpaper', 'discover']) == 2
 	assert dispatch(['horneroctl', '--quiet', 'wallpaper', 'discover', 'forest', '--source', 'bogus']) == 2
+	assert dispatch(['horneroctl', '--quiet', 'wallpaper', 'discover', 'forest', '--color', 'ff5500']) == 2
 	assert dispatch(['horneroctl', '--json', 'wallpaper', 'discover', 'forest', '--dry-run']) == 0
+	assert dispatch(['horneroctl', '--quiet', 'wallpaper', 'set', '', '--dry-run']) == 2
 	assert dispatch(['horneroctl', '--quiet', 'wallpaper', 'download']) == 2
 	assert dispatch(['horneroctl', '--quiet', 'wallpaper', 'download',
 		'http://upload.wikimedia.org/a.jpg', '--yes']) == 1
@@ -607,7 +609,7 @@ fn test_dispatch_wallpaper_discover_and_download_flags() {
 	assert dispatch(['horneroctl', '--quiet', 'wallpaper', 'download',
 		'https://w.wallhaven.cc/full/8o/wallhaven-8o29wy.jpg', '--name', '../escape', '--dry-run']) == 1
 	assert dispatch(['horneroctl', '--quiet', 'wallpaper', 'download',
-		'https://w.wallhaven.cc/full/8o/wallhaven-8o29wy.jpg']) == 1
+		'https://w.wallhaven.cc/full/8o/wallhaven-8o29wy.jpg', '--dest', '/tmp/hx-wp-dest']) == 1
 	assert dispatch(['horneroctl', '--json', 'wallpaper', 'download',
-		'https://w.wallhaven.cc/full/8o/wallhaven-8o29wy.jpg', '--dry-run']) == 0
+		'https://w.wallhaven.cc/full/8o/wallhaven-8o29wy.jpg', '--dest', '/tmp/hx-wp-dest', '--dry-run']) == 0
 }
