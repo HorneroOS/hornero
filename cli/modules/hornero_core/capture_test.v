@@ -534,3 +534,46 @@ fn test_record_start_surfaces_stderr_detail_and_notifies_override() {
 	os.rm(notify_log) or {}
 	capture_test_restore_env(saved)
 }
+
+fn test_recorder_failure_detail_truncates_on_utf8_rune_boundary() {
+	log_file := '/tmp/hx-capture-test/utf8-detail.log'
+	os.mkdir_all('/tmp/hx-capture-test') or { assert false }
+	defer {
+		os.rm(log_file) or {}
+	}
+	// 7 + 149 + 4 = 160 runes, 161 bytes (multi-byte 'é' crosses byte 157).
+	line_160 := 'error: ' + 'a'.repeat(149) + 'éxyz'
+	os.write_file(log_file, line_160 + '\n') or { assert false }
+	assert recorder_failure_detail(log_file) == line_160
+
+	// 161 runes: truncates cleanly at 157 runes (not splitting a multi-byte rune).
+	line_161 := 'error: ' + 'a'.repeat(149) + 'éxyzw'
+	os.write_file(log_file, line_161 + '\n') or { assert false }
+	got := recorder_failure_detail(log_file)
+	assert got == 'error: ' + 'a'.repeat(149) + 'é...'
+	assert got.runes().len == 160
+}
+
+fn test_record_start_clears_stale_log_and_handles_unwritable_log() {
+	saved := capture_test_save_env(capture_test_keys)
+	capture_test_break_backends()
+	capture_test_isolate_paths()
+	state_dir := '/tmp/hx-capture-test/state/hornero/recorder'
+	log_file := state_dir + '/recorder.log'
+	os.mkdir_all(state_dir) or { assert false }
+	defer {
+		os.chmod(log_file, 0o644) or {}
+		os.rm(log_file) or {}
+	}
+	os.write_file(log_file, 'error: stale failure from earlier run\n') or { assert false }
+	os.chmod(log_file, 0o444) or { assert false }
+	fake_gsr := capture_test_write_fake_sss('gsr-silent-fail', '#!/bin/sh\nif [ "\$1" = "--list-monitors" ]; then echo "HDMI-A-1|1920x1080"; exit 0; fi\nexit 1\n')
+	os.setenv('HORNERO_GPU_SCREEN_RECORDER_BIN', fake_gsr, true)
+	r := record_start_report(RecordStartOptions{
+		yes: true
+	})
+	assert !r.ok
+	assert !r.message.contains('stale failure from earlier run')
+	assert r.message.contains('no process after launch')
+	capture_test_restore_env(saved)
+}

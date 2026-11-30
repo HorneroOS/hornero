@@ -189,8 +189,9 @@ fn recorder_failure_detail(log_path string) string {
 		}
 	}
 	chosen := if last_err.len > 0 { last_err } else { last_nonempty }
-	if chosen.len > 160 {
-		return chosen[..157] + '...'
+	runes := chosen.runes()
+	if runes.len > 160 {
+		return runes[..157].string() + '...'
 	}
 	return chosen
 }
@@ -442,7 +443,10 @@ pub fn record_start_report(opts RecordStartOptions) CommandResult {
 	os.mkdir_all(recorder_output_dir()) or {}
 	line := command_line(gsr, args)
 	log_file := recorder_log_file()
-	os.execute('${line} >${wallpaper_shell_quote(log_file)} 2>&1 &')
+	mut log_ready := true
+	os.write_file(log_file, '') or { log_ready = false }
+	log_target := if log_ready { wallpaper_shell_quote(log_file) } else { '/dev/null' }
+	os.execute('${line} >${log_target} 2>&1 &')
 	os.write_file(recorder_current_file(), file) or {}
 	time.sleep(1 * time.second)
 	if recorder_running() {
@@ -453,7 +457,7 @@ pub fn record_start_report(opts RecordStartOptions) CommandResult {
 		})
 	}
 	os.rm(recorder_current_file()) or {}
-	detail := recorder_failure_detail(log_file)
+	detail := if log_ready { recorder_failure_detail(log_file) } else { '' }
 	if detail.len > 0 {
 		capture_notify('dialog-error', 'Recording failed', 'gpu-screen-recorder failed to start: ${detail}')
 		return fail_result('capture record start', 'gpu-screen-recorder failed to start: ${detail} (log: ${log_file}).')
