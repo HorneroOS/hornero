@@ -337,58 +337,101 @@ pub fn render_audio_eq_easyeffects_json(st AudioEqState) string {
 	return json2.encode(doc, escape_unicode: true) + '\n'
 }
 
-fn sync_audio_eq_backend_files(st AudioEqState) !(string, string) {
+struct AudioEqFileSnapshot {
+	path    string
+	existed bool
+	content string
+}
+
+fn snapshot_eq_file(path string) !AudioEqFileSnapshot {
+	if os.is_link(path) {
+		return error('refusing to follow symlinked EQ file: ${path}')
+	}
+	if os.is_file(path) {
+		raw := os.read_file(path) or { return error('cannot read ${path}: ${err.msg()}') }
+		return AudioEqFileSnapshot{
+			path:    path
+			existed: true
+			content: raw
+		}
+	}
+	return AudioEqFileSnapshot{
+		path: path
+	}
+}
+
+fn restore_eq_file(snap AudioEqFileSnapshot) {
+	if snap.existed {
+		os.mkdir_all(os.dir(snap.path)) or { return }
+		tmp := '${snap.path}.rollback-${os.getpid()}-${time.now().unix_milli()}'
+		os.write_file(tmp, snap.content) or { return }
+		os.rename(tmp, snap.path) or { os.rm(tmp) or {} }
+	} else if os.is_file(snap.path) {
+		os.rm(snap.path) or {}
+	}
+}
+
+fn atomic_write_eq_file(path string, content string) ! {
+	dir := os.dir(path)
+	os.mkdir_all(dir) or { return error('cannot create ${dir}: ${err.msg()}') }
+	tmp := '${path}.tmp-${os.getpid()}-${time.now().unix_milli()}'
+	os.write_file(tmp, content) or { return error('cannot write ${tmp}: ${err.msg()}') }
+	os.rename(tmp, path) or {
+		os.rm(tmp) or {}
+		return error('cannot save ${path}: ${err.msg()}')
+	}
+}
+
+fn commit_audio_eq_changes(mut st AudioEqState) !(string, string) {
 	conf_path := audio_eq_pipewire_conf_path()
-	if os.is_link(conf_path) {
-		return error('refusing to follow symlinked PipeWire drop-in: ${conf_path}')
-	}
-	has_easyeffects := resolve_easyeffects_bin().len > 0
 	ee_path := audio_eq_easyeffects_preset_path()
-	if has_easyeffects && os.is_link(ee_path) {
-		return error('refusing to follow symlinked EasyEffects preset: ${ee_path}')
+	has_easyeffects := resolve_easyeffects_bin().len > 0
+
+	conf_snap := snapshot_eq_file(conf_path)!
+	if conf_snap.existed && !conf_snap.content.contains(audio_eq_marker) {
+		return error('personal PipeWire drop-in exists at ${conf_path} without Hornero marker; refusing to overwrite')
 	}
-	if os.is_file(conf_path) {
-		existing := os.read_file(conf_path) or { '' }
-		if !existing.contains(audio_eq_marker) {
-			return error('personal PipeWire drop-in exists at ${conf_path} without Hornero marker; refusing to overwrite')
-		}
+	ee_snap := snapshot_eq_file(ee_path)!
+	if st.enabled && has_easyeffects && ee_snap.existed
+		&& !ee_snap.content.contains('horneroctl audio eq') {
+		return error('personal EasyEffects preset exists at ${ee_path} without Hornero marker; refusing to overwrite')
 	}
+
 	if st.enabled {
-		os.mkdir_all(os.dir(conf_path)) or {
-			return error('cannot create ${os.dir(conf_path)}: ${err.msg()}')
-		}
-		tmp := '${conf_path}.tmp-${os.getpid()}-${time.now().unix_milli()}'
-		os.write_file(tmp, render_audio_eq_pipewire_conf(st)) or {
-			return error('cannot write ${tmp}: ${err.msg()}')
-		}
-		os.rename(tmp, conf_path) or {
-			os.rm(tmp) or {}
-			return error('cannot save ${conf_path}: ${err.msg()}')
-		}
+		atomic_write_eq_file(conf_path, render_audio_eq_pipewire_conf(st))!
 		if has_easyeffects {
-			os.mkdir_all(os.dir(ee_path)) or {
-				return error('cannot create ${os.dir(ee_path)}: ${err.msg()}')
+			atomic_write_eq_file(ee_path, render_audio_eq_easyeffects_json(st)) or {
+				restore_eq_file(conf_snap)
+				return error(err.msg())
 			}
-			tmp_ee := '${ee_path}.tmp-${os.getpid()}-${time.now().unix_milli()}'
-			os.write_file(tmp_ee, render_audio_eq_easyeffects_json(st)) or {
-				return error('cannot write ${tmp_ee}: ${err.msg()}')
-			}
-			os.rename(tmp_ee, ee_path) or {
-				os.rm(tmp_ee) or {}
-				return error('cannot save ${ee_path}: ${err.msg()}')
-			}
-			return 'pipewire-filter-chain+easyeffects', conf_path
 		}
-		return 'pipewire-filter-chain', conf_path
+		write_audio_eq_state(mut st) or {
+			restore_eq_file(conf_snap)
+			if has_easyeffects {
+				restore_eq_file(ee_snap)
+			}
+			return error(err.msg())
+		}
+		return if has_easyeffects {
+			'pipewire-filter-chain+easyeffects'
+		} else {
+			'pipewire-filter-chain'
+		}, conf_path
 	}
-	if os.is_file(conf_path) {
+
+	if conf_snap.existed {
 		os.rm(conf_path) or { return error('cannot remove ${conf_path}: ${err.msg()}') }
 	}
-	if os.is_file(ee_path) {
-		existing_ee := os.read_file(ee_path) or { '' }
-		if existing_ee.contains('horneroctl audio eq') {
-			os.rm(ee_path) or {}
+	if ee_snap.existed && ee_snap.content.contains('horneroctl audio eq') {
+		os.rm(ee_path) or {
+			restore_eq_file(conf_snap)
+			return error('cannot remove ${ee_path}: ${err.msg()}')
 		}
+	}
+	write_audio_eq_state(mut st) or {
+		restore_eq_file(conf_snap)
+		restore_eq_file(ee_snap)
+		return error(err.msg())
 	}
 	return if has_easyeffects { 'easyeffects' } else { 'pipewire-filter-chain' }, conf_path
 }
@@ -402,22 +445,25 @@ fn audio_eq_result_data(st AudioEqState, studio_active bool, studio_reason strin
 			'gain_db': json2.Any(st.bands[idx])
 		})
 	}
+	dropin_present := os.is_file(conf_path) && !os.is_link(conf_path)
 	bypassed := studio_active && !st.forced
-	active := st.enabled && !bypassed
+	active := st.enabled && dropin_present && !bypassed
 	return {
-		'enabled':       st.enabled.str()
-		'active':        active.str()
-		'preset':        st.preset
-		'preamp_db':     '${st.preamp_db:.2f}'
-		'balance':       '${st.balance:.2f}'
-		'mono':          st.mono.str()
-		'forced':        st.forced.str()
-		'studio_bypass': bypassed.str()
-		'studio_reason': studio_reason
-		'backend':       backend
-		'pipewire_conf': conf_path
-		'state_file':    audio_eq_state_file()
-		'bands':         json2.encode(bands_json, escape_unicode: true)
+		'enabled':          st.enabled.str()
+		'active':           active.str()
+		'dropin_present':   dropin_present.str()
+		'restart_required': (st.enabled || dropin_present).str()
+		'preset':           st.preset
+		'preamp_db':        '${st.preamp_db:.2f}'
+		'balance':          '${st.balance:.2f}'
+		'mono':             st.mono.str()
+		'forced':           st.forced.str()
+		'studio_bypass':    bypassed.str()
+		'studio_reason':    studio_reason
+		'backend':          backend
+		'pipewire_conf':    conf_path
+		'state_file':       audio_eq_state_file()
+		'bands':            json2.encode(bands_json, escape_unicode: true)
 	}
 }
 
@@ -434,6 +480,7 @@ pub fn audio_eq_report(opts AudioEqOptions) CommandResult {
 
 	if opts.action == 'status' {
 		bypassed := studio_active && !st.forced
+		dropin_present := os.is_file(conf_path) && !os.is_link(conf_path)
 		mut summary := if st.enabled {
 			'Audio EQ: enabled (preset: ${st.preset}, preamp: ${st.preamp_db:.2f} dB, balance: ${st.balance:.2f}, mono: ${st.mono})'
 		} else {
@@ -441,6 +488,9 @@ pub fn audio_eq_report(opts AudioEqOptions) CommandResult {
 		}
 		if bypassed {
 			summary += '\nStudio pro-audio bypass guard active: ${studio_reason} (pass --force --yes to override)'
+			if dropin_present {
+				summary += '\nWarning: ${conf_path} is still on disk and PipeWire will load it at next start until disabled via `horneroctl audio eq disable --yes`.'
+			}
 		}
 		return ok_result('audio eq status', summary, audio_eq_result_data(st, studio_active,
 			studio_reason, backend_name, conf_path))
@@ -496,7 +546,7 @@ pub fn audio_eq_report(opts AudioEqOptions) CommandResult {
 				st.forced = true
 			}
 			if was_clamped {
-				clamped_note = ' (clamped to safety range [${audio_eq_gain_min:.0}, +${audio_eq_gain_max:.0}] dB)'
+				clamped_note = ' (clamped to safety range [${audio_eq_gain_min:.0f}, +${audio_eq_gain_max:.0f}] dB)'
 			}
 		}
 		'balance' {
@@ -534,13 +584,10 @@ pub fn audio_eq_report(opts AudioEqOptions) CommandResult {
 			data)
 	}
 
-	used_backend, written_conf := sync_audio_eq_backend_files(st) or {
-		return fail_result('audio eq ${opts.action}', err.msg())
-	}
-	write_audio_eq_state(mut st) or {
+	used_backend, written_conf := commit_audio_eq_changes(mut st) or {
 		return fail_result('audio eq ${opts.action}', err.msg())
 	}
 	data := audio_eq_result_data(st, studio_active, studio_reason, used_backend, written_conf)
-	return ok_result('audio eq ${opts.action}', 'Audio EQ ${opts.action} applied${clamped_note} (preset: ${st.preset}, enabled: ${st.enabled}, preamp: ${st.preamp_db:.2f} dB, backend: ${used_backend}).',
+	return ok_result('audio eq ${opts.action}', 'Audio EQ ${opts.action} saved${clamped_note} (preset: ${st.preset}, enabled: ${st.enabled}, preamp: ${st.preamp_db:.2f} dB, backend: ${used_backend}). PipeWire loads ${written_conf} when the user PipeWire daemon starts or restarts (`systemctl --user restart pipewire`).',
 		data)
 }

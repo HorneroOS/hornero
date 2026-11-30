@@ -17,8 +17,9 @@ fn plugin_comp_test_env(root string) map[string]string {
 	keys := ['XDG_DATA_HOME', 'XDG_STATE_HOME', 'XDG_CACHE_HOME', 'XDG_DATA_DIRS',
 		'HORNERO_SYSTEM_PLUGINS_DIR', 'HORNERO_PLUGINS_CATALOG_PUBKEY', 'HORNERO_PLUGINS_CATALOG_URL',
 		'HORNERO_PLUGINS_OFFLINE', 'HORNERO_PLUGINS_COMPOSITION_FILE', 'HORNERO_SYSTEM_PROFILE_FILE',
-		'HORNERO_PLUGIN_VALIDATOR']
+		'HORNERO_PLUGIN_VALIDATOR', 'HORNERO_ASSISTANT_POLICY_FILE']
 	mut saved := map[string]string{}
+	saved['PATH'] = os.getenv('PATH')
 	for k in keys {
 		saved[k] = os.getenv(k)
 		os.unsetenv(k)
@@ -72,6 +73,24 @@ fn plugin_comp_write_legacy_minisig(pub_path string, sig_path string, payload st
 	}
 }
 
+fn plugin_comp_sign_catalog_for_test(root string, cat_path string, payload string) {
+	pub_path := '${root}/etc/hornero/plugins-catalog.pub'
+	sig_path := '${cat_path}.minisig'
+	plugin_comp_write_legacy_minisig(pub_path, sig_path, payload)
+	os.setenv('HORNERO_PLUGINS_CATALOG_PUBKEY', pub_path, true)
+	if find_on_path('minisign').len > 0 {
+		bin_dir := '${root}/test-bin'
+		os.mkdir_all(bin_dir) or { panic(err) }
+		for tool in ['timeout', 'git', 'env', 'sh'] {
+			found := find_on_path(tool)
+			if found.len > 0 && !os.exists('${bin_dir}/${tool}') {
+				os.symlink(found, '${bin_dir}/${tool}') or {}
+			}
+		}
+		os.setenv('PATH', bin_dir, true)
+	}
+}
+
 fn test_system_bundle_discovery_and_user_precedence() {
 	root := plugin_comp_test_root('sys-discovery')
 	saved := plugin_comp_test_env(root)
@@ -90,7 +109,18 @@ fn test_system_bundle_discovery_and_user_precedence() {
 	h_vol := plugin_comp_write_plugin('${sys_plugins}/store/hornero-volume', 'hornero-volume',
 		'Hornero Volume', '1.0.0', ['wpctl'])
 	catalog_json := '{"schemaVersion":1,"generatedFrom":"${'a'.repeat(40)}","plugins":[{"id":"hornero-clipboard","name":"Hornero Clipboard","version":"1.0.0","trust":"official","placement":"dashboard","category":"utilities","path":"plugins/hornero-clipboard","sha256":"${h_clip}","capabilities":{"processCommands":["wl-paste"],"networkHosts":[],"settings":{}}},{"id":"hornero-volume","name":"Hornero Volume","version":"1.0.0","trust":"official","placement":"bar","category":"media","path":"plugins/hornero-volume","sha256":"${h_vol}","capabilities":{"processCommands":["wpctl"],"networkHosts":[],"settings":{}}}]}'
-	os.write_file('${sys_plugins}/catalog.json', catalog_json) or { panic(err) }
+	cat_path := '${sys_plugins}/catalog.json'
+	os.write_file(cat_path, catalog_json) or { panic(err) }
+
+	// Unsigned catalog.json must NOT elevate system bundles to official trust.
+	unsigned_listed := community_plugin_list_report()
+	assert unsigned_listed.ok
+	u_rows := json2.decode[[]json2.Any](unsigned_listed.data['plugins']) or { panic(err) }
+	assert u_rows[0].as_map()['trust']!.str() == 'unverified'
+	assert u_rows[0].as_map()['provenance']!.str() == 'bundled-unsigned'
+
+	// Signed catalog.json verifies and yields official bundled provenance.
+	plugin_comp_sign_catalog_for_test(root, cat_path, catalog_json)
 
 	// Preinstalled system bundles start inert (installed=true, enabled=false, authorized=false, user_decision=unset).
 	listed := community_plugin_list_report()
@@ -194,9 +224,10 @@ fn test_system_receipt_v2_preserves_disabled_removed_and_detects_escalation() {
 		'1.0.0', ['date'])
 	hc := plugin_comp_write_plugin('${sys_plugins}/store/plugin-c', 'plugin-c', 'Plugin C',
 		'1.0.0', ['date'])
-	os.write_file('${sys_plugins}/catalog.json', '{"schemaVersion":1,"generatedFrom":"${'c'.repeat(40)}","plugins":[{"id":"plugin-a","name":"Plugin A","version":"1.0.0","trust":"official","path":"plugins/plugin-a","sha256":"${ha}","capabilities":{"processCommands":["date"],"networkHosts":[]}},{"id":"plugin-b","name":"Plugin B","version":"1.0.0","trust":"official","path":"plugins/plugin-b","sha256":"${hb}","capabilities":{"processCommands":["date"],"networkHosts":[]}},{"id":"plugin-c","name":"Plugin C","version":"1.0.0","trust":"official","path":"plugins/plugin-c","sha256":"${hc}","capabilities":{"processCommands":["date"],"networkHosts":[]}}]}') or {
-		panic(err)
-	}
+	cat1 := '{"schemaVersion":1,"generatedFrom":"${'c'.repeat(40)}","plugins":[{"id":"plugin-a","name":"Plugin A","version":"1.0.0","trust":"official","path":"plugins/plugin-a","sha256":"${ha}","capabilities":{"processCommands":["date"],"networkHosts":[]}},{"id":"plugin-b","name":"Plugin B","version":"1.0.0","trust":"official","path":"plugins/plugin-b","sha256":"${hb}","capabilities":{"processCommands":["date"],"networkHosts":[]}},{"id":"plugin-c","name":"Plugin C","version":"1.0.0","trust":"official","path":"plugins/plugin-c","sha256":"${hc}","capabilities":{"processCommands":["date"],"networkHosts":[]}}]}'
+	cat_path := '${sys_plugins}/catalog.json'
+	os.write_file(cat_path, cat1) or { panic(err) }
+	plugin_comp_sign_catalog_for_test(root, cat_path, cat1)
 
 	assert community_plugin_enable_report(CommunityPluginOptions{ value: 'plugin-a', yes: true }).ok
 	assert community_plugin_disable_report(CommunityPluginOptions{ value: 'plugin-b', yes: true }).ok
@@ -213,9 +244,9 @@ fn test_system_receipt_v2_preserves_disabled_removed_and_detects_escalation() {
 		'1.1.0', ['date'])
 	hc2 := plugin_comp_write_plugin('${sys_plugins}/store/plugin-c', 'plugin-c', 'Plugin C',
 		'1.1.0', ['date'])
-	os.write_file('${sys_plugins}/catalog.json', '{"schemaVersion":1,"generatedFrom":"${'d'.repeat(40)}","plugins":[{"id":"plugin-a","name":"Plugin A","version":"1.1.0","trust":"official","path":"plugins/plugin-a","sha256":"${ha2}","capabilities":{"processCommands":["date","curl"],"networkHosts":[]}},{"id":"plugin-b","name":"Plugin B","version":"1.1.0","trust":"official","path":"plugins/plugin-b","sha256":"${hb2}","capabilities":{"processCommands":["date"],"networkHosts":[]}},{"id":"plugin-c","name":"Plugin C","version":"1.1.0","trust":"official","path":"plugins/plugin-c","sha256":"${hc2}","capabilities":{"processCommands":["date"],"networkHosts":[]}}]}') or {
-		panic(err)
-	}
+	cat2 := '{"schemaVersion":1,"generatedFrom":"${'d'.repeat(40)}","plugins":[{"id":"plugin-a","name":"Plugin A","version":"1.1.0","trust":"official","path":"plugins/plugin-a","sha256":"${ha2}","capabilities":{"processCommands":["date","curl"],"networkHosts":[]}},{"id":"plugin-b","name":"Plugin B","version":"1.1.0","trust":"official","path":"plugins/plugin-b","sha256":"${hb2}","capabilities":{"processCommands":["date"],"networkHosts":[]}},{"id":"plugin-c","name":"Plugin C","version":"1.1.0","trust":"official","path":"plugins/plugin-c","sha256":"${hc2}","capabilities":{"processCommands":["date"],"networkHosts":[]}}]}'
+	os.write_file(cat_path, cat2) or { panic(err) }
+	plugin_comp_sign_catalog_for_test(root, cat_path, cat2)
 
 	listed := community_plugin_list_report()
 	assert listed.ok
@@ -303,4 +334,143 @@ fn test_plugin_composition_reads_yaml_and_system_profile() {
 	assert studio.ok, studio.message
 	assert studio.data['edition'] == 'studio'
 	assert studio.data['edition_source'] == 'system-profile'
+}
+
+fn test_prehashed_ed_catalog_signature_error_and_offline_https_fail_closed() {
+	root := plugin_comp_test_root('ed-prehash-offline')
+	saved := plugin_comp_test_env(root)
+	defer {
+		plugin_comp_test_restore(saved)
+		os.rmdir_all(root) or {}
+	}
+	sys_plugins := '${root}/sys/share/hornero/plugins'
+	h := plugin_comp_write_plugin('${sys_plugins}/store/hornero-clock', 'hornero-clock',
+		'Hornero Clock', '1.0.0', [])
+	cat_json := '{"schemaVersion":1,"generatedFrom":"${'a'.repeat(40)}","plugins":[{"id":"hornero-clock","name":"Hornero Clock","version":"1.0.0","trust":"official","path":"plugins/hornero-clock","sha256":"${h}"}]}'
+	cat_path := '${sys_plugins}/catalog.json'
+	os.write_file(cat_path, cat_json) or { panic(err) }
+
+	// Prehashed ED signature without minisign binary returns explicit error.
+	pub_path := '${root}/etc/hornero/plugins-catalog.pub'
+	os.mkdir_all(os.dir(pub_path)) or { panic(err) }
+	mut pub_raw := [u8(`E`), `d`]
+	pub_raw << [u8(1), 2, 3, 4, 5, 6, 7, 8]
+	pub_raw << []u8{len: 32, init: u8(1)}
+	os.write_file(pub_path, 'untrusted comment: pub\n${base64.encode(pub_raw)}\n') or { panic(err) }
+	mut sig_raw := [u8(`E`), `D`]
+	sig_raw << [u8(1), 2, 3, 4, 5, 6, 7, 8]
+	sig_raw << []u8{len: 64, init: u8(2)}
+	os.write_file('${cat_path}.minisig', 'untrusted comment: sig\n${base64.encode(sig_raw)}\ntrusted comment: t\n${base64.encode([]u8{len: 64})}\n') or {
+		panic(err)
+	}
+	os.setenv('HORNERO_PLUGINS_CATALOG_PUBKEY', pub_path, true)
+	os.setenv('PATH', '${root}/empty-bin', true)
+
+	ed_res := community_plugin_catalog_report_with_options(CommunityPluginOptions{ offline: true })
+	assert !ed_res.ok
+	assert ed_res.data['error'] == 'catalogue-invalid'
+	assert ed_res.message.contains('prehashed (ED)')
+
+	// Offline mode with HTTPS URL override fails closed without cloning.
+	os.setenv('HORNERO_PLUGINS_CATALOG_URL', 'https://example.invalid/plugins.git', true)
+	off_res := community_plugin_catalog_report_with_options(CommunityPluginOptions{ offline: true })
+	assert !off_res.ok
+	assert off_res.data['error'] == 'catalogue-unavailable'
+}
+
+fn test_unowned_user_override_removal_refusal_and_broker_escalation_guard() {
+	root := plugin_comp_test_root('broker-remove-guard')
+	saved := plugin_comp_test_env(root)
+	defer {
+		plugin_comp_test_restore(saved)
+		os.rmdir_all(root) or {}
+	}
+	os.setenv('HORNERO_ASSISTANT_POLICY_FILE', '${root}/no-policy.json', true)
+	sys_plugins := '${root}/sys/share/hornero/plugins'
+	validator := '${root}/validator.sh'
+	os.write_file(validator, '#!/bin/sh\nexit 0\n') or { panic(err) }
+	os.chmod(validator, 0o755) or { panic(err) }
+	os.setenv('HORNERO_PLUGIN_VALIDATOR', validator, true)
+
+	// Unsigned system plugin + unowned user override dir: remove must refuse.
+	plugin_comp_write_plugin('${sys_plugins}/store/plugin-x', 'plugin-x', 'Plugin X', '1.0.0',
+		['date'])
+	unowned := '${root}/data/hornero/plugins/plugin-x'
+	os.mkdir_all(unowned) or { panic(err) }
+	os.write_file('${unowned}/keep.txt', 'mine\n') or { panic(err) }
+
+	rm_res := community_plugin_remove_report(CommunityPluginOptions{ value: 'plugin-x', yes: true })
+	assert !rm_res.ok
+	assert rm_res.data['error'] == 'not-installed'
+	assert os.is_file('${unowned}/keep.txt')
+
+	// Remove unowned user dir and verify local trust + broker subject + escalation guard.
+	os.rmdir_all(unowned) or {}
+	// Unsigned system bundle cannot be enabled until trusted.
+	assert !community_plugin_enable_report(CommunityPluginOptions{ value: 'plugin-x', yes: true }).ok
+	tr := community_plugin_trust_report(CommunityPluginOptions{ value: 'plugin-x', yes: true })
+	assert tr.ok, tr.message
+	en := community_plugin_enable_report(CommunityPluginOptions{ value: 'plugin-x', yes: true })
+	assert en.ok, en.message
+	subj := plugin_broker_subject('plugin-x') or { panic(err) }
+	assert subj.record.id == 'plugin-x'
+
+	// System upgrade adding capability must block broker until re-enabled.
+	plugin_comp_write_plugin('${sys_plugins}/store/plugin-x', 'plugin-x', 'Plugin X', '1.1.0',
+		['date', 'curl'])
+	if _ := plugin_broker_subject('plugin-x') {
+		assert false, 'broker must reject upgraded system plugin with new capabilities'
+	}
+}
+
+fn test_catalog_update_capability_escalation_and_rollback_decision() {
+	root := plugin_comp_test_root('cat-upd-esc')
+	saved := plugin_comp_test_env(root)
+	defer {
+		plugin_comp_test_restore(saved)
+		os.rmdir_all(root) or {}
+	}
+	validator := '${root}/validator.sh'
+	os.write_file(validator, '#!/bin/sh\nexit 0\n') or { panic(err) }
+	os.chmod(validator, 0o755) or { panic(err) }
+	os.setenv('HORNERO_PLUGIN_VALIDATOR', validator, true)
+
+	cat_dir := '${root}/catalog'
+	h1 := plugin_comp_write_plugin('${cat_dir}/plugins/plug-u', 'plug-u', 'Plug U', '1.0.0',
+		['date'])
+	os.write_file('${cat_dir}/catalog.json', '{"schemaVersion":1,"generatedFrom":"${'a'.repeat(40)}","plugins":[{"id":"plug-u","name":"Plug U","version":"1.0.0","trust":"official","path":"plugins/plug-u","sha256":"${h1}","capabilities":{"processCommands":["date"],"networkHosts":[]}}]}') or {
+		panic(err)
+	}
+	os.setenv('HORNERO_PLUGINS_CATALOG_URL', cat_dir, true)
+
+	inst := community_plugin_catalog_install_report('plug-u', CommunityPluginOptions{ yes: true })
+	assert inst.ok, inst.message
+	en := community_plugin_enable_report(CommunityPluginOptions{ value: 'plug-u', yes: true })
+	assert en.ok, en.message
+
+	// Update catalog to 1.1.0 adding 'curl' -> must auto-disable & flag reauth_required.
+	h2 := plugin_comp_write_plugin('${cat_dir}/plugins/plug-u', 'plug-u', 'Plug U', '1.1.0',
+		['date', 'curl'])
+	os.write_file('${cat_dir}/catalog.json', '{"schemaVersion":1,"generatedFrom":"${'b'.repeat(40)}","plugins":[{"id":"plug-u","name":"Plug U","version":"1.1.0","trust":"official","path":"plugins/plug-u","sha256":"${h2}","capabilities":{"processCommands":["date","curl"],"networkHosts":[]}}]}') or {
+		panic(err)
+	}
+	upd := community_plugin_catalog_update_report('plug-u', CommunityPluginOptions{ yes: true })
+	assert upd.ok, upd.message
+	assert upd.data['reauth_required'] == 'true'
+
+	listed := community_plugin_list_report()
+	rows := json2.decode[[]json2.Any](listed.data['plugins']) or { panic(err) }
+	m := rows[0].as_map()
+	assert m['reauth_required']! as bool
+	assert !(m['enabled']! as bool)
+	assert !(m['authorized']! as bool)
+
+	// Rollback clears reauth_required and sets consistent v2 user_decision.
+	rb := community_plugin_catalog_rollback_report('plug-u', CommunityPluginOptions{ yes: true })
+	assert rb.ok, rb.message
+	listed2 := community_plugin_list_report()
+	rows2 := json2.decode[[]json2.Any](listed2.data['plugins']) or { panic(err) }
+	m2 := rows2[0].as_map()
+	assert !(m2['reauth_required']! as bool)
+	assert m2['user_decision']!.str() == 'disabled'
 }

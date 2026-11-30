@@ -826,6 +826,10 @@ fn verify_bundled_catalog_signature(catalog_path string, raw string) (bool, bool
 	}
 	pub_b64 := community_plugin_minisign_line2(pub_raw)
 	sig_b64 := community_plugin_minisign_line2(sig_raw)
+	sig_decoded := base64.decode(sig_b64)
+	if sig_decoded.len >= 2 && sig_decoded[0] == `E` && sig_decoded[1] == `D` {
+		return true, false, 'minisign binary is required to verify prehashed (ED) catalog signatures; install minisign'
+	}
 	if minisign_verify(pub_b64, sig_b64, raw.bytes()) {
 		return true, true, ''
 	}
@@ -945,12 +949,22 @@ fn discover_system_plugins() map[string]SystemBundledPlugin {
 						caps = cat.capabilities
 					}
 					if cat.sha256.len > 0 && digest == cat.sha256 {
-						trust = 'official'
-						provenance = 'bundled-official'
-						signer = 'HorneroOS/plugins (official catalogue)'
+						if bundled.signature_verified {
+							trust = 'official'
+							provenance = 'bundled-official'
+							signer = 'HorneroOS/plugins (official catalogue)'
+						} else {
+							trust = 'unverified'
+							provenance = 'bundled-unsigned'
+							signer = ''
+						}
 					} else {
 						trust = 'modified'
-						provenance = 'bundled-official'
+						provenance = if bundled.signature_verified {
+							'bundled-official'
+						} else {
+							'bundled-unsigned'
+						}
 					}
 				}
 			}
@@ -1195,6 +1209,10 @@ pub fn community_plugin_remove_report(opts CommunityPluginOptions) CommandResult
 	if !has_receipt && !has_sys {
 		return plugin_fail('plugin remove', 'not-installed', 'no Hornero receipt owns plugin ${id}')
 	}
+	has_user_payload := os.is_dir(payload)
+	if has_user_payload && !has_receipt {
+		return plugin_fail('plugin remove', 'not-installed', 'no Hornero receipt owns user plugin directory ${payload}; refusing to remove unowned files')
+	}
 	mut record := CommunityPluginReceipt{}
 	if has_receipt {
 		record = json2.decode[CommunityPluginReceipt](os.read_file(receipt) or { '' }) or {
@@ -1204,7 +1222,6 @@ pub fn community_plugin_remove_report(opts CommunityPluginOptions) CommandResult
 			return plugin_fail('plugin remove', 'receipt-invalid', 'plugin receipt does not own the requested plugin id')
 		}
 	}
-	has_user_payload := os.is_dir(payload)
 	if !has_user_payload && has_sys {
 		sys := sys_plugins[id]
 		was_enabled := has_receipt && record.enabled
@@ -1281,13 +1298,26 @@ pub fn community_plugin_remove_report(opts CommunityPluginOptions) CommandResult
 			'rollback_copy': (siblings.len > 0).str()
 		})
 	}
-	if os.exists(payload) {
-		os.rmdir_all(payload) or { return plugin_fail('plugin remove', 'io-failed', 'cannot remove owned plugin payload: ${err.msg()}') }
-	}
-	for sibling in siblings {
-		os.rmdir_all(sibling) or { return plugin_fail('plugin remove', 'io-failed', 'cannot remove the kept rollback copy: ${err.msg()}') }
-	}
 	if has_sys {
+		mut staged_paths := map[string]string{}
+		stamp := '${os.getpid()}-${time.now().unix_milli()}'
+		if os.exists(payload) {
+			staged := '${payload}.removing-${stamp}'
+			os.rename(payload, staged) or {
+				return plugin_fail('plugin remove', 'io-failed', 'cannot remove owned plugin payload: ${err.msg()}')
+			}
+			staged_paths[payload] = staged
+		}
+		for idx, sibling in siblings {
+			staged := '${sibling}.removing-${stamp}-${idx}'
+			os.rename(sibling, staged) or {
+				for orig, tmp_dir in staged_paths {
+					os.rename(tmp_dir, orig) or {}
+				}
+				return plugin_fail('plugin remove', 'io-failed', 'cannot remove the kept rollback copy: ${err.msg()}')
+			}
+			staged_paths[sibling] = staged
+		}
 		sys := sys_plugins[id]
 		now_ms := time.now().unix_milli().str()
 		record.schema_version = plugin_receipt_schema_version
@@ -1295,16 +1325,36 @@ pub fn community_plugin_remove_report(opts CommunityPluginOptions) CommandResult
 		record.enabled = false
 		record.user_decision = 'removed'
 		record.authorized_sha256 = ''
+		record.authorized_capabilities = json2.Any(map[string]json2.Any{})
 		record.decision_source = 'cli'
 		record.decision_at = now_ms
 		record.source = sys.source
 		record.version = sys.version
 		record.catalog_sha256 = sys.catalog_sha256
+		record.catalog_capabilities = sys.capabilities
 		community_plugin_write_receipt(receipt, record) or {
+			for orig, tmp_dir in staged_paths {
+				os.rename(tmp_dir, orig) or {}
+			}
 			return plugin_fail('plugin remove', 'io-failed', 'cannot save plugin receipt: ${err.msg()}')
 		}
+		for _, tmp_dir in staged_paths {
+			os.rmdir_all(tmp_dir) or {}
+		}
 	} else {
-		os.rm(receipt) or { return plugin_fail('plugin remove', 'io-failed', 'cannot remove plugin receipt: ${err.msg()}') }
+		if os.exists(payload) {
+			os.rmdir_all(payload) or {
+				return plugin_fail('plugin remove', 'io-failed', 'cannot remove owned plugin payload: ${err.msg()}')
+			}
+		}
+		for sibling in siblings {
+			os.rmdir_all(sibling) or {
+				return plugin_fail('plugin remove', 'io-failed', 'cannot remove the kept rollback copy: ${err.msg()}')
+			}
+		}
+		os.rm(receipt) or {
+			return plugin_fail('plugin remove', 'io-failed', 'cannot remove plugin receipt: ${err.msg()}')
+		}
 	}
 	return ok_result('plugin remove', 'removed Hornero-owned data for ${id}. A running shell drops it after `qs ipc call plugins reload` (or Settings > Extensions > Reload plugin list). Its settings in the shell configuration are kept, so a reinstall picks them up.', {
 		'id':            id
@@ -2194,8 +2244,8 @@ pub fn community_plugin_catalog_report_with_options(opts CommunityPluginOptions)
 		}
 	}
 	if stage.len == 0 {
-		if force_offline && url_override.len == 0 {
-			return plugin_fail('plugin catalog', 'catalogue-unavailable', 'offline mode requested and no bundled catalog.json exists')
+		if force_offline && (url_override.len == 0 || !os.is_dir(url_override)) {
+			return plugin_fail('plugin catalog', 'catalogue-unavailable', 'offline mode requested and no local bundled or directory catalog exists')
 		}
 		cloned_stage, cloned_rev := community_plugin_clone_catalog('') or {
 			return plugin_fail('plugin catalog', 'catalogue-unavailable', err.msg())
@@ -2490,6 +2540,13 @@ pub fn community_plugin_catalog_update_report(id string, opts CommunityPluginOpt
 	}
 	old_version := record.version
 	enabled_before := record.enabled
+	prev_decision := community_plugin_effective_decision(record)
+	mut baseline_caps := record.catalog_capabilities
+	if record.authorized_capabilities is map[string]json2.Any {
+		baseline_caps = record.authorized_capabilities
+	}
+	escalated := enabled_before && was_integrity_trusted
+		&& community_plugin_capabilities_escalated(baseline_caps, found.capabilities)
 	record.previous_catalog_sha256 = record.catalog_sha256
 	record.previous_catalog_capabilities = record.catalog_capabilities
 	record.previous_revision = record.revision
@@ -2504,19 +2561,22 @@ pub fn community_plugin_catalog_update_report(id string, opts CommunityPluginOpt
 	record.source = plugin_catalog_source
 	record.revision = revision
 	record.installed_at = time.now().unix_milli().str()
-	record.enabled = enabled_before && was_integrity_trusted
-	record.user_decision = if record.enabled {
-		'enabled'
-	} else if community_plugin_effective_decision(record) in ['disabled', 'removed'] {
-		community_plugin_effective_decision(record)
-	} else {
-		'unset'
-	}
+	record.enabled = enabled_before && was_integrity_trusted && !escalated
 	record.catalog_sha256 = digest
 	record.catalog_capabilities = found.capabilities
 	if record.enabled {
+		record.user_decision = 'enabled'
 		record.authorized_sha256 = digest
 		record.authorized_capabilities = found.capabilities
+	} else if escalated {
+		record.user_decision = 'enabled'
+		record.authorized_capabilities = baseline_caps
+	} else {
+		record.user_decision = if prev_decision in ['disabled', 'removed'] {
+			prev_decision
+		} else {
+			'unset'
+		}
 	}
 	tmp := '${receipt_path}.tmp-${time.now().unix_milli()}'
 	os.write_file(tmp, json2.encode(record, escape_unicode: true) + '\n') or {
@@ -2531,16 +2591,22 @@ pub fn community_plugin_catalog_update_report(id string, opts CommunityPluginOpt
 		if os.is_dir(previous) { os.rename(previous, destination) or {} }
 		return plugin_fail('plugin catalog update', 'io-failed', 'cannot save plugin receipt')
 	}
+	reauth_note := if escalated {
+		' New capabilities require explicit re-authorization (`horneroctl plugin enable ${id} --yes`), so the plugin was disabled.'
+	} else {
+		''
+	}
 	return ok_result('plugin catalog update', 'updated ${found.name} from ${old_version} to ${found.version} [${found.trust}] from the official catalogue. Previous payload kept for `plugin catalog rollback ${id}`. A running shell applies this without a restart: run `qs ipc call plugins reload` (or Settings > Extensions > Reload plugin list). Enabled state is ${if record.enabled {
 		'enabled'
 	} else {
 		'disabled'
-	}} (was ${if enabled_before { 'enabled' } else { 'disabled' }}).', {
-		'id':       id
-		'from':     old_version
-		'version':  found.version
-		'revision': revision
-		'sha256':   digest
+	}} (was ${if enabled_before { 'enabled' } else { 'disabled' }}).${reauth_note}', {
+		'id':              id
+		'from':            old_version
+		'version':         found.version
+		'revision':        revision
+		'sha256':          digest
+		'reauth_required': escalated.str()
 	})
 }
 
@@ -2608,6 +2674,7 @@ pub fn community_plugin_catalog_rollback_report(id string, opts CommunityPluginO
 		return plugin_fail('plugin catalog rollback', 'io-failed', 'cannot restore the kept payload')
 	}
 	enabled_before := record.enabled
+	prev_decision := community_plugin_effective_decision(record)
 	record.schema_version = plugin_receipt_schema_version
 	record.install_scope = 'user'
 	record.version = if record.previous_version.len > 0 {
@@ -2618,9 +2685,32 @@ pub fn community_plugin_catalog_rollback_report(id string, opts CommunityPluginO
 	record.revision = record.previous_revision
 	record.installed_at = time.now().unix_milli().str()
 	record.enabled = enabled_before
+	record.user_decision = if enabled_before {
+		'enabled'
+	} else if prev_decision == 'removed' {
+		'removed'
+	} else if prev_decision in ['disabled', 'enabled'] {
+		'disabled'
+	} else {
+		'unset'
+	}
 	record.catalog_sha256 = record.previous_catalog_sha256
 	record.catalog_capabilities = record.previous_catalog_capabilities
 	record.trusted_hash = record.previous_trusted_hash
+	if enabled_before {
+		record.authorized_sha256 = prev_digest
+		if record.previous_catalog_capabilities is map[string]json2.Any {
+			record.authorized_capabilities = record.previous_catalog_capabilities
+		} else if 'capabilities' in prev_manifest
+			&& prev_manifest['capabilities'] is map[string]json2.Any {
+			record.authorized_capabilities = prev_manifest['capabilities']
+		} else {
+			record.authorized_capabilities = json2.Any(map[string]json2.Any{})
+		}
+	} else {
+		record.authorized_sha256 = ''
+		record.authorized_capabilities = json2.Any(map[string]json2.Any{})
+	}
 	record.previous_catalog_sha256 = ''
 	record.previous_catalog_capabilities = json2.Any(map[string]json2.Any{})
 	record.previous_revision = ''

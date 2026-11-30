@@ -59,8 +59,8 @@ plus:
 
 | Key | Meaning |
 | --- | --- |
-| `state` | `available` or `installed` (a receipt exists) |
-| `installed_version`, `enabled`, `installed_source` | From the local receipt; empty/false when not installed |
+| `state` | `available` or `installed` (a receipt exists or the plugin is present under a system plugins store) |
+| `installed_version`, `enabled`, `installed_source` | From the local receipt (or discovered system bundle when no receipt exists yet); empty/false when not installed |
 | `update_available` | The receipt came from the official catalogue and the catalogue now ships a different version or payload hash |
 | `rollback_available` | A kept previous payload exists and matches its recorded hash |
 | `signer` | Who vouches for the catalogue payload: `HorneroOS/plugins (official catalogue)` |
@@ -111,7 +111,11 @@ local files and never fetches an image.
 
 ## Remove
 
-`plugin remove <id>` deletes only receipt-owned data: the payload directory,
+`plugin remove <id>` deletes only receipt-owned user data: the user payload directory,
 the kept rollback copy (`<id>.previous`) and a staged rollback leftover
-(`<id>.rollback-current`), then the receipt. The extension's settings live in
+(`<id>.rollback-current`), then the receipt. For system-bundled plugins under
+`/usr/share/hornero/plugins/store/<id>`, read-only system files are never touched;
+instead, any receipt-owned user override is removed and the user receipt records
+`user_decision: "removed"` (`enabled: false`, `install_scope: "system"`) so
+package upgrades preserve the removal. The extension's settings live in
 the shell configuration and are kept, so a reinstall picks them up.

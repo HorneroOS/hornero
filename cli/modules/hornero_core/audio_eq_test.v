@@ -225,4 +225,29 @@ fn test_audio_eq_refuses_to_overwrite_personal_dropin_and_supports_easyeffects()
 	ee_raw := os.read_file(ee_preset) or { '' }
 	assert ee_raw.contains('horneroctl audio eq')
 	assert ee_raw.contains('"num-bands":10')
+
+	// EasyEffects preset refuses to overwrite an unmanaged personal preset cleanly.
+	os.write_file(ee_preset, '{"output":{"custom":true}}\n') or { panic(err) }
+	ee_refused := audio_eq_report(AudioEqOptions{
+		action: 'preset'
+		preset: 'warm'
+		yes:    true
+	})
+	assert !ee_refused.ok
+	assert ee_refused.message.contains('personal EasyEffects preset')
+	assert (os.read_file(ee_preset) or { '' }) == '{"output":{"custom":true}}\n'
+
+	// If Studio pro-audio mode activates after PipeWire drop-in was written,
+	// status reports studio_bypass=true, active=false, dropin_present=true and warns.
+	mut sm := StudioModeState{
+		audio_mode: 'low-latency'
+	}
+	write_studio_mode(mut sm) or { panic(err) }
+	st_after := audio_eq_report(AudioEqOptions{ action: 'status' })
+	assert st_after.ok
+	assert st_after.data['studio_bypass'] == 'true'
+	assert st_after.data['active'] == 'false'
+	assert st_after.data['dropin_present'] == 'true'
+	assert st_after.data['restart_required'] == 'true'
+	assert st_after.message.contains('still on disk')
 }

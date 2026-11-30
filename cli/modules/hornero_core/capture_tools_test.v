@@ -112,7 +112,7 @@ fn test_capture_ocr_dry_run_missing_tesseract_and_real_roundtrip() {
 	fake_wl_copy := '${root}/bin/wl-copy'
 	capture_tools_write_exec(fake_slurp, '#!/bin/sh\necho "10,20 100x40"\n')
 	capture_tools_write_exec(fake_grim, '#!/bin/sh\nout=""\nfor a in "\$@"; do out="\$a"; done\nprintf "PNG" > "\$out"\n')
-	capture_tools_write_exec(fake_tess, '#!/bin/sh\nif [ "\$1" = "" ] || [ ! -f "\$1" ]; then exit 1; fi\nprintf "Hello Hornero OCR"\n')
+	capture_tools_write_exec(fake_tess, '#!/bin/sh\nif [ "\$1" = "" ] || [ ! -f "\$1" ]; then exit 1; fi\necho "Estimating resolution as 150" >&2\nprintf "Hello Hornero OCR\\n" > "\$2.txt"\n')
 	capture_tools_write_exec(fake_wl_copy, '#!/bin/sh\nprintf "%s" "\$2" > "\$HORNERO_TEST_CLIPBOARD_OUT"\n')
 	os.setenv('HORNERO_SLURP_BIN', fake_slurp, true)
 	os.setenv('HORNERO_GRIM_BIN', fake_grim, true)

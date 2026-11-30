@@ -230,7 +230,7 @@ pub fn capture_ocr_report(opts CaptureOcrOptions) CommandResult {
 		} else {
 			command_line(grim_bin, ['<tmp.png>'])
 		}
-		tess_cmd := command_line(tess_bin, ['<tmp.png>', 'stdout', '-l', lang])
+		tess_cmd := command_line(tess_bin, ['<tmp.png>', '<out_base>', '-l', lang])
 		copy_cmd := command_line(wl_copy_bin, ['--', '<recognized-text>'])
 		return ok_result('capture ocr', 'would run: ${grim_cmd} -> ${tess_cmd} -> ${copy_cmd}', {
 			'dry_run':   'true'
@@ -252,10 +252,16 @@ pub fn capture_ocr_report(opts CaptureOcrOptions) CommandResult {
 		}
 	}
 
-	tmp_png := os.join_path(os.temp_dir(), 'hornero-ocr-${os.getpid()}-${time.now().unix_milli()}.png')
-	defer {
-		os.rm(tmp_png) or {}
+	priv_dir := os.join_path(os.temp_dir(), 'hornero-ocr-${os.getpid()}-${time.now().unix_milli()}')
+	os.mkdir(priv_dir, os.MkdirParams{ mode: 0o700 }) or {
+		return fail_result('capture ocr', 'cannot create private OCR temp directory: ${err.msg()}')
 	}
+	defer {
+		os.rmdir_all(priv_dir) or {}
+	}
+	tmp_png := os.join_path(priv_dir, 'capture.png')
+	out_base := os.join_path(priv_dir, 'ocr_out')
+	out_txt := '${out_base}.txt'
 	mut grim_args := []string{}
 	if opts.region {
 		slurp_rep := run_exec(ExecSpec{
@@ -283,15 +289,20 @@ pub fn capture_ocr_report(opts CaptureOcrOptions) CommandResult {
 		return fail_result('capture ocr', 'grim screenshot failed (exit ${grim_rep.exit_code}): ${grim_rep.output}')
 	}
 
+	// Write OCR output to out_base (.txt) so Tesseract stderr diagnostics
+	// (such as "Estimating resolution as ...") never pollute recognized text.
 	tess_rep := run_exec(ExecSpec{
 		prog:        tess_bin
-		args:        [tmp_png, 'stdout', '-l', lang, '--tessdata-dir', tessdata_dir]
+		args:        [tmp_png, out_base, '-l', lang, '--tessdata-dir', tessdata_dir]
 		timeout_sec: 30
 	})
 	if !tess_rep.ok {
 		return fail_result('capture ocr', 'tesseract OCR failed (exit ${tess_rep.exit_code}): ${tess_rep.output}')
 	}
-	recognized := tess_rep.output.replace('\0', '').trim_space()
+	raw_text := os.read_file(out_txt) or {
+		return fail_result('capture ocr', 'tesseract produced no output file at ${out_txt}')
+	}
+	recognized := raw_text.replace('\0', '').trim_space()
 	if recognized.len == 0 {
 		return fail_result('capture ocr', 'tesseract recognized no text in the captured image')
 	}
@@ -468,10 +479,14 @@ pub fn capture_color_report(opts CaptureColorOptions) CommandResult {
 		if geom.len == 0 {
 			return fail_result('capture color', 'slurp -p returned an empty coordinate')
 		}
-		tmp_ppm := os.join_path(os.temp_dir(), 'hornero-color-${os.getpid()}-${time.now().unix_milli()}.ppm')
-		defer {
-			os.rm(tmp_ppm) or {}
+		priv_color_dir := os.join_path(os.temp_dir(), 'hornero-color-${os.getpid()}-${time.now().unix_milli()}')
+		os.mkdir(priv_color_dir, os.MkdirParams{ mode: 0o700 }) or {
+			return fail_result('capture color', 'cannot create private color temp directory: ${err.msg()}')
 		}
+		defer {
+			os.rmdir_all(priv_color_dir) or {}
+		}
+		tmp_ppm := os.join_path(priv_color_dir, 'pixel.ppm')
 		grim_rep := run_exec(ExecSpec{
 			prog:        grim_bin
 			args:        ['-g', geom, '-t', 'ppm', tmp_ppm]

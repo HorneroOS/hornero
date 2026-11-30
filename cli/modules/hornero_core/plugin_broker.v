@@ -214,13 +214,37 @@ fn plugin_broker_subject(id string) !PluginBrokerSubject {
 	if !os.is_dir(payload) {
 		return error('plugin payload is missing at ${payload}; reinstall the package before using the broker')
 	}
-	if !record.enabled {
+	decision := community_plugin_effective_decision(record)
+	if !record.enabled || decision != 'enabled' {
 		return error('plugin ${id} is disabled; disabled plugins may not run broker actions. Enable it first: horneroctl plugin enable ${id} --yes')
 	}
-	trust := if payload != user_payload && id in sys_plugins {
-		sys_plugins[id].trust
+	is_system := payload != user_payload && id in sys_plugins
+	mut trust := ''
+	if is_system {
+		sys := sys_plugins[id]
+		trust = sys.trust
+		if trust != 'official' && record.trusted_hash.len > 0
+			&& sys.payload_sha256 == record.trusted_hash {
+			trust = 'trusted'
+		}
+		mut baseline_caps := record.catalog_capabilities
+		if record.authorized_capabilities is map[string]json2.Any {
+			baseline_caps = record.authorized_capabilities
+		}
+		if community_plugin_capabilities_escalated(baseline_caps, sys.capabilities) {
+			return error('plugin ${id} gained capabilities after authorization; re-enable it explicitly after review: horneroctl plugin enable ${id} --yes')
+		}
+		auth_sha := community_plugin_effective_authorized_sha256(record)
+		if auth_sha.len == 0 || (auth_sha != sys.payload_sha256 && trust != 'official') {
+			return error('plugin ${id} authorization does not match the current system payload; re-enable it explicitly: horneroctl plugin enable ${id} --yes')
+		}
 	} else {
-		community_plugin_trust_state(record, payload)
+		trust = community_plugin_trust_state(record, payload)
+		caps := community_plugin_declared_capabilities(record, payload)
+		if record.authorized_capabilities is map[string]json2.Any
+			&& community_plugin_capabilities_escalated(record.authorized_capabilities, caps) {
+			return error('plugin ${id} gained capabilities after authorization; re-enable it explicitly after review: horneroctl plugin enable ${id} --yes')
+		}
 	}
 	if trust !in ['official', 'trusted', 'signed'] {
 		return error('plugin ${id} is ${trust}: broker actions require a trusted payload. Review the code, then run: horneroctl plugin trust ${id} --yes')
