@@ -189,9 +189,9 @@ fn plugin_broker_subject(id string) !PluginBrokerSubject {
 		return error('invalid plugin id.\nExample: horneroctl plugin action list example-clock')
 	}
 	root, receipts := community_plugin_roots()
-	payload := os.join_path(root, id)
+	user_payload := os.join_path(root, id)
 	receipt_path := os.join_path(receipts, '${id}.json')
-	if os.is_link(payload) || os.is_link(receipt_path) {
+	if os.is_link(user_payload) || os.is_link(receipt_path) {
 		return error('refusing to follow a symbolic link in the owned plugin paths')
 	}
 	if !os.is_file(receipt_path) {
@@ -200,8 +200,16 @@ fn plugin_broker_subject(id string) !PluginBrokerSubject {
 	record := json2.decode[CommunityPluginReceipt](os.read_file(receipt_path) or { '' }) or {
 		return error('plugin receipt is malformed; refusing broker access')
 	}
-	if record.schema_version != 1 || record.id != id {
+	if !community_plugin_receipt_valid(record, id) {
 		return error('plugin receipt does not own the requested plugin id')
+	}
+	sys_plugins := discover_system_plugins()
+	payload := if os.is_dir(user_payload) {
+		user_payload
+	} else if community_plugin_effective_scope(record) == 'system' && id in sys_plugins {
+		sys_plugins[id].path
+	} else {
+		user_payload
 	}
 	if !os.is_dir(payload) {
 		return error('plugin payload is missing at ${payload}; reinstall the package before using the broker')
@@ -209,7 +217,11 @@ fn plugin_broker_subject(id string) !PluginBrokerSubject {
 	if !record.enabled {
 		return error('plugin ${id} is disabled; disabled plugins may not run broker actions. Enable it first: horneroctl plugin enable ${id} --yes')
 	}
-	trust := community_plugin_trust_state(record, payload)
+	trust := if payload != user_payload && id in sys_plugins {
+		sys_plugins[id].trust
+	} else {
+		community_plugin_trust_state(record, payload)
+	}
 	if trust !in ['official', 'trusted', 'signed'] {
 		return error('plugin ${id} is ${trust}: broker actions require a trusted payload. Review the code, then run: horneroctl plugin trust ${id} --yes')
 	}

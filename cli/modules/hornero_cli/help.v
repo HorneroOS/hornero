@@ -20,13 +20,14 @@ Commands:
   power         Session power actions (lock, suspend, reboot, shutdown, logout, status)
   lock          Screen lock (now, status)
   hypr          Hyprland controls (animations, layout, monitors, workspace, plugins)
-  plugin        Community Shell plugin packages (new, install, remove, list, validate, enable, disable, action)
+  plugin        Community Shell plugin packages (new, install, remove, list, validate, enable, disable, composition, action)
   hardware      Hardware controls (brightness, battery, mic, keyboard, network, bluetooth)
+  audio         PipeWire DSP equalizer (eq)
   bluetooth     Bluetooth diagnostics (doctor, status, devices, power, restart)
   welcome       First-login onboarding state (status, set-show-on-login, mark-seen, open, reset)
   mode          Experience modes via the running shell (list, get, set, reset, status)
   wallpaper     Wallpaper image and optional discovery (set, current, discover, download)
-  capture       Screenshot, recording, clipboard (screenshot, record, clipboard, status)
+  capture       Screenshot, recording, clipboard, OCR, color picker (screenshot, record, clipboard, ocr, ocr-langs, color, status)
   apps          Everyday apps (files, terminal-file, git-status, audit, launch, toggle, switcher, performance)
   store         Verified Application Store (search, list, show, categories, collections, profiles, install, remove, update, policy, manifest, queue, doctor)
   system        Installed edition and active compositor information
@@ -325,17 +326,20 @@ Examples:
 		}
 		'plugin', 'plugin install', 'plugin remove', 'plugin list', 'plugin validate',
 		'plugin catalog' {
-			return 'Usage: horneroctl plugin <new|install|install-local|remove|list|validate|enable|disable|trust|catalog|community|action> [value] [options]
+			return 'Usage: horneroctl plugin <new|install|install-local|remove|list|validate|enable|disable|trust|catalog|community|composition|action> [value] [options]
 
   new <id> --name NAME --author AUTHOR --description TEXT --license MIT --dir PATH [--dry-run|--yes]
                       Create a static community plugin scaffold (MIT template)
-  catalog [--json]    Browse the official HorneroOS/plugins catalogue
+  catalog [--offline] [--json]
+                      Browse the official HorneroOS/plugins catalogue (offline-first when bundled)
   catalog install <id> [--revision COMMIT] [--dry-run|--yes]
                       Install from the official catalogue (SHA-256 verified, pinned revision)
   catalog update <id> [--revision COMMIT] [--dry-run|--yes]
                       Update a catalogue-installed plugin (hash verified, previous payload kept)
   catalog rollback <id> [--dry-run|--yes]
                       Restore the payload kept by the last catalogue update
+  composition [--edition NAME] [--json]
+                      Show edition-scoped extension composition merged with local receipts
   community list      List entries from the signed community registry
                       (requires the system registry key and minisign; records
                       the highest accepted index version under XDG state)
@@ -346,15 +350,15 @@ Examples:
                       directory (no network; symlinked path components/entries and any .git refused;
                       receipt revision is the payload SHA-256)
   remove <id> [--dry-run|--yes]
-                      Remove only a package owned by a Hornero receipt
-  list                List receipt-owned community packages
+                      Remove a user-owned package or mark a system-bundled plugin removed
+  list                List user-installed and system-bundled plugins
   validate <directory>
                       Run the Shell-owned static contract validator
   enable <id> [--dry-run|--yes]
-                      Mark an installed plugin runnable (re-validates first;
+                      Mark an installed or system-bundled plugin runnable (re-validates first;
                       non-official plugins need recorded trust, see trust)
   disable <id> [--dry-run|--yes]
-                      Mark a plugin not runnable (payload kept)
+                      Mark a plugin not runnable (payload kept, choice preserved on upgrades)
   trust <id> [--dry-run|--yes]
                       Record explicit trust for the current payload hash of a
                       non-official plugin (never enables; payload changes
@@ -363,14 +367,16 @@ Examples:
                       Typed plugin action broker (see plugin action --help)
 
 New/install/remove/enable/disable need --yes to mutate; --dry-run never creates files or clones.
-Packages are stored below XDG data, with ownership receipts under XDG
-state. Installation does not load QML. Quickshell extensions are not
-sandboxed; validation is not a security certification.
+User packages live under XDG data, system bundles under \$XDG_DATA_DIRS/hornero/plugins,
+and user consent receipts under XDG state. Installation does not load QML. Quickshell
+extensions are not sandboxed; validation is not a security certification.
 
 Examples:
   horneroctl plugin new example-clock --name "Example Clock" --author "Your Name" --description "A clock widget" --license MIT --dir ./example-clock --dry-run
   horneroctl plugin new example-clock --name "Example Clock" --author "Your Name" --description "A clock widget" --license MIT --dir ./example-clock --yes
   horneroctl plugin list --json
+  horneroctl plugin composition --edition desktop --json
+  horneroctl plugin catalog --offline --json
   horneroctl plugin community list --json
   horneroctl plugin validate ./my-plugin
   horneroctl plugin install https://github.com/example/my-plugin.git --dry-run
@@ -379,6 +385,20 @@ Examples:
   horneroctl plugin install-local ./my-plugin --yes
   horneroctl plugin remove example-plugin --dry-run
   horneroctl plugin remove example-plugin --yes
+'
+		}
+		'plugin composition' {
+			return 'Usage: horneroctl plugin composition [--edition <desktop|studio|gaming|server|agents>] [--json|--quiet]
+
+Read the canonical extension composition manifest (composition.v1.json or
+extensions-composition.yaml) and merge it with discovered system-bundled
+and user-installed plugin receipts. Defaults to the edition recorded in
+/usr/lib/hornero/system-profile.json (or desktop when unrecorded).
+
+Examples:
+  horneroctl plugin composition
+  horneroctl plugin composition --edition gaming --json
+  horneroctl plugin composition --edition server --json
 '
 		}
 		'plugin action' {
@@ -1494,8 +1514,41 @@ Examples:
   horneroctl hardware network status --json
 '
 		}
+		'audio', 'audio eq' {
+			return 'Usage: horneroctl audio eq <status|enable|disable|preset|set-band|balance|mono|reset> [options]
+
+User-space PipeWire 10-band parametric DSP equalizer (32Hz–16kHz),
+writing ~/.config/pipewire/pipewire.conf.d/99-hornero-eq.conf (and an
+EasyEffects preset when EasyEffects is available). Band gains are
+safety-clamped to [-12, +12] dB with automatic preamp headroom
+compensation.
+
+Studio Pro-Audio Bypass Guard: when Hornero Studio low-latency /
+advanced audio mode is active, unintended EQ coloration is refused and
+reported with studio_bypass: true unless --force is passed.
+
+  status                  Show EQ state, 10 bands, preamp headroom, and bypass guard
+  enable [--force]        Enable EQ drop-in [--dry-run|--yes]
+  disable                 Disable EQ and remove Hornero-managed drop-in [--dry-run|--yes]
+  preset <name>           Apply preset (flat, warm, vocal, bass-boost, studio-monitor, late-night)
+  set-band <idx> <db>     Set band 0..9 gain in dB [-12..+12] [--force] [--dry-run|--yes]
+  balance <val>           Set stereo balance [-1.0..+1.0] [--force] [--dry-run|--yes]
+  mono <on|off>           Toggle mono downmix [--force] [--dry-run|--yes]
+  reset                   Reset bands to flat and disable EQ [--dry-run|--yes]
+
+Examples:
+  horneroctl audio eq status --json
+  horneroctl audio eq preset warm --dry-run
+  horneroctl audio eq preset warm --yes
+  horneroctl audio eq set-band 0 4.5 --yes
+  horneroctl audio eq balance -0.25 --yes
+  horneroctl audio eq mono on --yes
+  horneroctl audio eq disable --yes
+  horneroctl audio eq reset --yes
+'
+		}
 		'capture' {
-			return 'Usage: horneroctl capture <screenshot|record|clipboard|status> [options]
+			return 'Usage: horneroctl capture <screenshot|record|clipboard|ocr|ocr-langs|color|status> [options]
 
   screenshot [--fullscreen|--region] [--output PATH] [--dry-run]
                       Take a screenshot (needs --yes; backend follows session)
@@ -1503,6 +1556,12 @@ Examples:
                       Drive gpu-screen-recorder (needs --yes)
   clipboard [--backend NAME] [--dry-run]
                       Open the clipboard picker view (read-only, no --yes)
+  ocr [--lang CODES] [--region] [--dry-run]
+                      Local Tesseract OCR (grim + tesseract -> wl-copy, needs --yes)
+  ocr-langs <list|dir>
+                      Inspect installed tessdata languages and directories (read-only)
+  color [--format hex|rgb] [--dry-run]
+                      Pick screen pixel color (hyprpicker or grim+slurp -> wl-copy, needs --yes)
   status
                       Report capture backends, recorder state, and output directories (read-only)
 
@@ -1519,11 +1578,13 @@ picker, cliphist lists history (top 25, no interactive pick), minimal
 previews the paste. Under Niri, --region opens Niri’s native selection UI
 and saves through its configured screenshot path; --output is unsupported.
 
-Mutations (screenshot, every record leaf) need --yes; --dry-run only
-previews. Backend overrides: HORNERO_SSS_BIN,
+Mutations (screenshot, every record leaf, ocr, color) need --yes; --dry-run
+only previews. Backend overrides: HORNERO_SSS_BIN,
 HORNERO_GPU_SCREEN_RECORDER_BIN, HORNERO_RECORDER_MATCH (pgrep/pkill
 pattern, default gpu-screen-recorder), HORNERO_COPYQ_BIN,
-HORNERO_CLIPHIST_BIN, HORNERO_WL_PASTE_BIN.
+HORNERO_CLIPHIST_BIN, HORNERO_WL_PASTE_BIN, HORNERO_TESSERACT_BIN,
+HORNERO_GRIM_BIN, HORNERO_SLURP_BIN, HORNERO_WL_COPY_BIN,
+HORNERO_HYPRPICKER_BIN.
 
 Examples:
   horneroctl capture screenshot --dry-run
@@ -1538,7 +1599,48 @@ Examples:
   horneroctl capture clipboard
   horneroctl capture clipboard --backend copyq --dry-run
   horneroctl capture clipboard --backend minimal
+  horneroctl capture ocr --lang eng --region --dry-run
+  horneroctl capture ocr-langs list --json
+  horneroctl capture color --format hex --dry-run
   horneroctl capture status
+'
+		}
+		'capture ocr' {
+			return 'Usage: horneroctl capture ocr [--lang <codes>] [--region] [--dry-run|--yes] [--json|--quiet]
+
+Capture screen (or interactive --region via slurp + grim), run local
+Tesseract OCR using installed tessdata (/usr/share/tessdata and
+~/.local/share/hornero/tessdata), and copy recognized text to wl-copy.
+
+Examples:
+  horneroctl capture ocr --dry-run
+  horneroctl capture ocr --lang eng+spa --region --dry-run
+  horneroctl capture ocr --lang eng --region --yes
+'
+		}
+		'capture ocr-langs' {
+			return 'Usage: horneroctl capture ocr-langs <list|dir> [--json|--quiet]
+
+Inspect installed *.traineddata language files across /usr/share/tessdata
+and ~/.local/share/hornero/tessdata (or print the tessdata directories).
+
+Examples:
+  horneroctl capture ocr-langs list
+  horneroctl capture ocr-langs list --json
+  horneroctl capture ocr-langs dir
+'
+		}
+		'capture color' {
+			return 'Usage: horneroctl capture color [--format hex|rgb] [--dry-run|--yes] [--json|--quiet]
+
+Pick a screen pixel color using hyprpicker (or compositor screencopy
+fallback via slurp -p + grim -t ppm) and copy it to the clipboard via
+wl-copy.
+
+Examples:
+  horneroctl capture color --dry-run
+  horneroctl capture color --format rgb --dry-run
+  horneroctl capture color --format hex --yes
 '
 		}
 		'apps' {
@@ -2329,7 +2431,7 @@ Examples:
 pub fn bash_completion() string {
 	return '# horneroctl bash completion
 _horneroctl_completions() {
-  local cur cmds="version doctor shell appearance config package update backup power lock hypr plugin hardware bluetooth completion welcome mode wallpaper capture apps store system assistant studio gaming recovery agent github profile playground presenter help"
+  local cur cmds="version doctor shell appearance config package update backup power lock hypr plugin hardware audio bluetooth completion welcome mode wallpaper capture apps store system assistant studio gaming recovery agent github profile playground presenter help"
   cur="\${COMP_WORDS[COMP_CWORD]}"
   if [ \$COMP_CWORD -eq 1 ]; then
     COMPREPLY=(\$(compgen -W "\$cmds" -- "\$cur"))
@@ -2343,7 +2445,7 @@ pub fn zsh_completion() string {
 	return '#compdef horneroctl
 _horneroctl() {
   local -a cmds
-	cmds=(version doctor shell appearance config package update backup power lock hypr plugin hardware bluetooth completion welcome mode wallpaper capture apps store system assistant studio gaming recovery agent github profile playground presenter help)
+	cmds=(version doctor shell appearance config package update backup power lock hypr plugin hardware audio bluetooth completion welcome mode wallpaper capture apps store system assistant studio gaming recovery agent github profile playground presenter help)
   _describe "command" cmds
 }
 _horneroctl
@@ -2364,6 +2466,7 @@ complete -c horneroctl -f -n __fish_use_subcommand -a power -d "Power actions"
 complete -c horneroctl -f -n __fish_use_subcommand -a lock -d "Screen lock"
 complete -c horneroctl -f -n __fish_use_subcommand -a hypr -d "Hyprland controls"
 complete -c horneroctl -f -n __fish_use_subcommand -a hardware -d "Hardware controls"
+complete -c horneroctl -f -n __fish_use_subcommand -a audio -d "PipeWire DSP equalizer"
 complete -c horneroctl -f -n __fish_use_subcommand -a completion -d "Completions"
 complete -c horneroctl -f -n __fish_use_subcommand -a welcome -d "First-run guidance"
 complete -c horneroctl -f -n __fish_use_subcommand -a mode -d "Experience modes"

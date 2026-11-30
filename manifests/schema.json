@@ -31,10 +31,11 @@
     "components": {
       "type": "object",
       "required": ["shell", "config"],
-      "description": "shell and config are always pinned. horneroctl is built from this repo (local). installer and iso are named future slots only.",
+      "description": "shell, config, and optional plugins pins. horneroctl is built from this repo (local). installer and iso are named future slots only.",
       "properties": {
         "shell": { "$ref": "#/$defs/component" },
         "config": { "$ref": "#/$defs/component" },
+        "plugins": { "$ref": "#/$defs/component" },
         "horneroctl": { "$ref": "#/$defs/component" },
         "installer": { "$ref": "#/$defs/component" },
         "iso": { "$ref": "#/$defs/component" }

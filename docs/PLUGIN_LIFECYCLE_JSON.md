@@ -36,14 +36,15 @@ passes `--yes` only from its own second, confirming click.
 
 | Verb | Success `data` keys |
 | --- | --- |
-| `plugin list` | `plugins`: array of `{id, name, version, installed, enabled, trust, signer, source, revision, catalog_sha256, capabilities, capabilities_verified, rollback_available}` |
-| `plugin catalog` | `plugins`, `source`, `revision` (catalogue commit). Rows below |
+| `plugin list` | `plugins`: array of `{id, name, version, installed, enabled, trust, signer, source, revision, catalog_sha256, capabilities, capabilities_verified, rollback_available, scope, path, provenance, authorized, user_decision, update_available, reauth_required}` |
+| `plugin catalog [--offline]` | `plugins`, `source`, `revision`, `offline` (`"true"` when served from bundled `/usr/share/hornero/plugins/catalog.json`). Rows below |
+| `plugin composition [--edition <name>]` | `edition`, `edition_source`, `graphical`, `base_profile`, `edition_profiles`, `optional_capabilities`, `profiles`, `plugins`, `source` |
 | `plugin catalog install <id> [--revision <commit>]` | `id`, `path`, `revision`, `sha256` (dry run: `dry_run`, `id`, `sha256`, `revision`) |
 | `plugin catalog update <id> [--revision <commit>]` | `id`, `from`, `version`, `revision`, `sha256`; already current: `id`, `version`, `revision` |
 | `plugin catalog rollback <id>` | `id`, `version` |
-| `plugin remove <id>` | `id`, `version`, `was_enabled`, `rollback_copy` (`"true"` when a kept rollback copy was also removed) |
+| `plugin remove <id>` | `id`, `version`, `was_enabled`, `rollback_copy` (`"true"` when a kept rollback copy was also removed; system-bundled entries mark `user_decision: "removed"` in user state) |
 | `plugin trust <id>` | `id`, `hash`, `trust` |
-| `plugin enable <id>` / `plugin disable <id>` | `id`, `enabled` |
+| `plugin enable <id>` / `plugin disable <id>` | `id`, `enabled`, `scope`, `user_decision` |
 
 `--revision` pins the catalogue commit the person was reading. If the
 catalogue moved on, install and update fail with `catalogue-changed` instead

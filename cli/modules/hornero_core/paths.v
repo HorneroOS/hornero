@@ -68,6 +68,47 @@ fn append_system_catalogues(mut dirs []string, rel string) {
 	}
 }
 
+// system_plugins_dirs lists read-only system plugin roots in XDG precedence order.
+pub fn system_plugins_dirs() []string {
+	override := os.getenv('HORNERO_SYSTEM_PLUGINS_DIR')
+	if override.len > 0 {
+		return [override]
+	}
+	mut dirs := []string{}
+	for base in system_data_dirs() {
+		dir := os.join_path(base, 'hornero', 'plugins')
+		if dir !in dirs {
+			dirs << dir
+		}
+	}
+	return dirs
+}
+
+// plugins_catalog_pubkey_path returns the Minisign public key used to verify
+// bundled official catalog.json files.
+pub fn plugins_catalog_pubkey_path() string {
+	override := os.getenv('HORNERO_PLUGINS_CATALOG_PUBKEY')
+	if override.len > 0 {
+		return override
+	}
+	return '/etc/hornero/plugins-catalog.pub'
+}
+
+// system_plugins_composition_paths returns candidate locations for the
+// canonical extension composition manifest (compiled JSON first, then YAML).
+pub fn system_plugins_composition_paths() []string {
+	override := os.getenv('HORNERO_PLUGINS_COMPOSITION_FILE')
+	if override.len > 0 {
+		return [override]
+	}
+	mut out := []string{}
+	for dir in system_plugins_dirs() {
+		out << os.join_path(dir, 'composition.v1.json')
+		out << os.join_path(dir, 'extensions-composition.yaml')
+	}
+	return out
+}
+
 pub fn resolve_wallpapers_dir() string {
 	env := os.getenv('HORNERO_WALLPAPERS_DIR')
 	if env.len > 0 { return env }

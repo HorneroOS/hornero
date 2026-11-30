@@ -1,0 +1,309 @@
+apiVersion: hornero.os/v1
+kind: ExtensionComposition
+schemaVersion: 1
+
+lifecycleStates:
+  - available_in_catalogue
+  - bundled_with_media
+  - installed_on_system
+  - discovered_by_session
+  - trusted_authorized
+  - enabled
+  - visible
+  - running
+
+catalogRef:
+  repository: https://github.com/HorneroOS/plugins
+  manifestPinComponent: plugins
+
+activationPolicies:
+  recommended-first-flight:
+    defaultEnabled: false
+    requiresExplicitConsent: true
+    promptSurface: welcome-first-flight
+    description: Offered in Welcome First Flight for one explicit user review and activation step; starts disabled.
+  contextual-hardware:
+    defaultEnabled: false
+    requiresExplicitConsent: true
+    promptSurface: hardware-match
+    description: Offered only when the corresponding hardware predicate is detected; requires explicit user consent.
+  contextual-mode:
+    defaultEnabled: false
+    requiresExplicitConsent: true
+    promptSurface: experience-mode
+    description: Tailored to an Experience mode (such as Signal) and activated only after explicit user consent.
+  on-demand:
+    defaultEnabled: false
+    requiresExplicitConsent: true
+    promptSurface: control-center-only
+    description: Preinstalled offline-ready with zero startup footprint; toggled explicitly in Control Center > Extensions.
+  opt-in:
+    defaultEnabled: false
+    requiresExplicitConsent: true
+    promptSurface: control-center-only
+    description: Role-specific extension requiring explicit user opt-in and trust review before running.
+  discoverable-only:
+    defaultEnabled: false
+    requiresExplicitConsent: true
+    promptSurface: never-prompt
+    description: Listed in the verified catalogue only; never preinstalled by default and never auto-prompted.
+
+profiles:
+  base-graphical:
+    title: Base Graphical Essentials
+    packageName: hornero-plugins-base
+    compatibleEditions: [desktop, studio, gaming]
+    graphical: true
+    preinstalledByDefault: true
+    inherits: []
+    entries:
+      # Recommended First-Flight Essentials (5)
+      - id: hornero-clipboard
+        activationPolicy: recommended-first-flight
+        welcomeBundle: essentials
+      - id: hornero-now-playing
+        activationPolicy: recommended-first-flight
+        welcomeBundle: essentials
+      - id: hornero-volume
+        activationPolicy: recommended-first-flight
+        welcomeBundle: essentials
+      - id: hornero-weather
+        activationPolicy: recommended-first-flight
+        welcomeBundle: essentials
+      - id: hornero-ai-usage
+        activationPolicy: recommended-first-flight
+        welcomeBundle: essentials
+        notes: Shared Agent Deck widget inherited by developer profile.
+
+      # Recommended First-Flight Companions (2)
+      - id: hornero-bitin
+        activationPolicy: recommended-first-flight
+        welcomeBundle: companion
+      - id: hornero-capi
+        activationPolicy: recommended-first-flight
+        welcomeBundle: companion
+
+      # Contextual Hardware (4)
+      - id: hornero-battery
+        activationPolicy: contextual-hardware
+        hardwarePredicate: battery
+        welcomeBundle: essentials
+      - id: hornero-device-battery
+        activationPolicy: contextual-hardware
+        hardwarePredicate: battery
+        welcomeBundle: essentials
+      - id: hornero-microphone
+        activationPolicy: contextual-hardware
+        hardwarePredicate: audio-input
+        welcomeBundle: essentials
+      - id: hornero-audio-deck
+        activationPolicy: contextual-hardware
+        hardwarePredicate: audio-output
+        modeAffinity: [signal, studio]
+        welcomeBundle: instrument-deck
+
+      # Contextual Mode / Signal Instrument Deck (4)
+      - id: hornero-system-insight
+        activationPolicy: contextual-mode
+        modeAffinity: [signal]
+        welcomeBundle: instrument-deck
+      - id: hornero-network-scope
+        activationPolicy: contextual-mode
+        modeAffinity: [signal]
+        welcomeBundle: instrument-deck
+      - id: hornero-calendar
+        activationPolicy: contextual-mode
+        modeAffinity: [signal]
+        welcomeBundle: instrument-deck
+      - id: hornero-agenda
+        activationPolicy: contextual-mode
+        modeAffinity: [signal]
+        welcomeBundle: instrument-deck
+
+      # On-Demand Utilities & Productivity (10)
+      - id: hornero-countdown
+        activationPolicy: on-demand
+        welcomeBundle: none
+      - id: hornero-disk-usage
+        activationPolicy: on-demand
+        welcomeBundle: none
+      - id: hornero-elsewhen
+        activationPolicy: on-demand
+        welcomeBundle: none
+      - id: hornero-emoji
+        activationPolicy: on-demand
+        welcomeBundle: none
+      - id: hornero-equalizer
+        activationPolicy: on-demand
+        welcomeBundle: none
+      - id: hornero-pomodoro
+        activationPolicy: on-demand
+        welcomeBundle: none
+      - id: hornero-quick-notes
+        activationPolicy: on-demand
+        welcomeBundle: none
+      - id: hornero-toolbox
+        activationPolicy: on-demand
+        welcomeBundle: none
+      - id: hornero-uptime
+        activationPolicy: on-demand
+        welcomeBundle: none
+      - id: hornero-world-clock
+        activationPolicy: on-demand
+        welcomeBundle: none
+
+  developer:
+    title: Developer Profile Extensions
+    packageName: hornero-plugins-developer
+    compatibleEditions: [desktop, studio, gaming]
+    graphical: true
+    preinstalledByDefault: false
+    inherits: [base-graphical]
+    highlights:
+      - hornero-ai-usage
+    entries:
+      - id: hornero-github-stats
+        activationPolicy: opt-in
+        welcomeBundle: developer
+      - id: hornero-git-board
+        activationPolicy: opt-in
+        welcomeBundle: developer
+      - id: hornero-forge-board
+        activationPolicy: opt-in
+        welcomeBundle: developer
+      - id: hornero-containers
+        activationPolicy: opt-in
+        welcomeBundle: developer
+      - id: hornero-port-watch
+        activationPolicy: opt-in
+        welcomeBundle: developer
+
+  studio:
+    title: Studio Creative Extensions
+    packageName: hornero-plugins-studio
+    compatibleEditions: [studio]
+    graphical: true
+    preinstalledByDefault: true
+    inherits: [base-graphical]
+    highlights:
+      - hornero-audio-deck
+      - hornero-equalizer
+      - hornero-microphone
+      - hornero-volume
+      - hornero-now-playing
+    entries:
+      - id: hornero-studio-audio
+        activationPolicy: recommended-first-flight
+        modeAffinity: [studio]
+        welcomeBundle: studio
+      - id: hornero-studio-jobs
+        activationPolicy: recommended-first-flight
+        modeAffinity: [studio]
+        welcomeBundle: studio
+      - id: hornero-metronome
+        activationPolicy: on-demand
+        modeAffinity: [studio]
+        welcomeBundle: studio
+
+  gaming:
+    title: Gaming Essentials Extensions
+    packageName: hornero-plugins-gaming
+    compatibleEditions: [gaming]
+    graphical: true
+    preinstalledByDefault: true
+    inherits: [base-graphical]
+    highlights:
+      - hornero-system-insight
+      - hornero-network-scope
+      - hornero-now-playing
+      - hornero-volume
+      - hornero-device-battery
+    entries:
+      - id: hornero-game-library
+        activationPolicy: recommended-first-flight
+        modeAffinity: [gaming]
+        welcomeBundle: gaming
+      - id: hornero-gaming-hud
+        activationPolicy: recommended-first-flight
+        modeAffinity: [gaming]
+        welcomeBundle: gaming
+
+  optional:
+    title: Optional Discoverable Extensions
+    packageName: hornero-plugins-optional
+    compatibleEditions: [desktop, studio, gaming]
+    graphical: true
+    preinstalledByDefault: false
+    inherits: []
+    entries:
+      - id: hornero-moon-phase
+        activationPolicy: discoverable-only
+        welcomeBundle: none
+      - id: hornero-tailscale
+        activationPolicy: discoverable-only
+        welcomeBundle: none
+
+  headless:
+    title: Headless Editions (No GUI Extensions)
+    packageName: null
+    compatibleEditions: [server, agents]
+    graphical: false
+    preinstalledByDefault: false
+    inherits: []
+    entries: []
+
+editions:
+  desktop:
+    graphical: true
+    baseProfile: base-graphical
+    editionProfiles: []
+    optionalCapabilities: [developer, optional]
+    forbiddenCapabilities: []
+  studio:
+    graphical: true
+    baseProfile: base-graphical
+    editionProfiles: [studio]
+    optionalCapabilities: [developer, optional]
+    forbiddenCapabilities: []
+  gaming:
+    graphical: true
+    baseProfile: base-graphical
+    editionProfiles: [gaming]
+    optionalCapabilities: [developer, optional]
+    forbiddenCapabilities: []
+  server:
+    graphical: false
+    baseProfile: null
+    editionProfiles: []
+    optionalCapabilities: []
+    forbiddenCapabilities:
+      - base-graphical
+      - developer
+      - studio
+      - gaming
+      - optional
+      - hornero-plugins-base
+      - hornero-plugins-developer
+      - hornero-plugins-studio
+      - hornero-plugins-gaming
+      - hornero-plugins-optional
+      - quickshell
+      - hornero-shell
+  agents:
+    graphical: false
+    baseProfile: null
+    editionProfiles: []
+    optionalCapabilities: []
+    forbiddenCapabilities:
+      - base-graphical
+      - developer
+      - studio
+      - gaming
+      - optional
+      - hornero-plugins-base
+      - hornero-plugins-developer
+      - hornero-plugins-studio
+      - hornero-plugins-gaming
+      - hornero-plugins-optional
+      - quickshell
+      - hornero-shell

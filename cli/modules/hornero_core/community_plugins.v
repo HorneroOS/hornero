@@ -20,7 +20,12 @@ pub:
 	dry_run           bool
 	yes               bool
 	expected_revision string
+	offline           bool
 }
+
+const plugin_receipt_schema_version = 2
+const plugin_system_source_prefix = 'system-bundle://'
+const plugin_bundled_catalog_max_bytes = 16 * 1024 * 1024
 
 struct CommunityPluginReceipt {
 pub mut:
@@ -40,9 +45,16 @@ pub mut:
 	// Receipts written before this field decode as untrusted.
 	// Official-catalogue receipts do not need it: their provenance is
 	// the reviewed HorneroOS/plugins repo plus the catalogue hash.
-	trusted_hash                  string
-	catalog_sha256                string
-	catalog_capabilities          json2.Any
+	trusted_hash         string
+	catalog_sha256       string
+	catalog_capabilities json2.Any
+	// v2 receipt fields (backward-compatible with schema_version 1):
+	user_decision                 string
+	authorized_sha256             string
+	install_scope                 string
+	authorized_capabilities       json2.Any
+	decision_source               string
+	decision_at                   string
 	previous_catalog_sha256       string
 	previous_catalog_capabilities json2.Any
 	previous_payload_sha256       string
@@ -67,6 +79,103 @@ struct CommunityPluginListEntry {
 	// Who vouches for this payload, in words: the official catalogue,
 	// a verified author key, a local trust record, or nobody ('').
 	signer string
+	// Multi-root discovery & composition lifecycle fields (additive):
+	scope            string
+	path             string
+	provenance       string
+	authorized       bool
+	user_decision    string
+	update_available bool
+	reauth_required  bool
+}
+
+fn community_plugin_receipt_valid(record CommunityPluginReceipt, id string) bool {
+	return record.schema_version in [1, 2] && record.id == id && community_plugin_valid_id(record.id)
+}
+
+fn community_plugin_effective_scope(record CommunityPluginReceipt) string {
+	if record.install_scope in ['system', 'user'] {
+		return record.install_scope
+	}
+	if record.source.starts_with(plugin_system_source_prefix) {
+		return 'system'
+	}
+	return 'user'
+}
+
+fn community_plugin_effective_decision(record CommunityPluginReceipt) string {
+	if record.user_decision in ['unset', 'enabled', 'disabled', 'removed'] {
+		return record.user_decision
+	}
+	if record.schema_version == 1 {
+		return if record.enabled { 'enabled' } else { 'disabled' }
+	}
+	return 'unset'
+}
+
+fn community_plugin_effective_authorized_sha256(record CommunityPluginReceipt) string {
+	if record.authorized_sha256.len > 0 {
+		return record.authorized_sha256
+	}
+	if record.schema_version == 1 {
+		if record.trusted_hash.len > 0 {
+			return record.trusted_hash
+		}
+		if record.source == plugin_catalog_source && record.enabled && record.catalog_sha256.len > 0 {
+			return record.catalog_sha256
+		}
+	}
+	return ''
+}
+
+fn community_plugin_write_receipt(receipt_path string, record CommunityPluginReceipt) ! {
+	os.mkdir_all(os.dir(receipt_path))!
+	tmp := '${receipt_path}.tmp-${time.now().unix_milli()}'
+	os.write_file(tmp, json2.encode(record, escape_unicode: true) + '\n')!
+	os.chmod(tmp, 0o600) or {}
+	os.rename(tmp, receipt_path) or {
+		os.rm(tmp) or {}
+		return err
+	}
+}
+
+fn community_plugin_cap_list(caps json2.Any, key string) []string {
+	if caps !is map[string]json2.Any {
+		return []
+	}
+	m := caps.as_map()
+	val := m[key] or { return [] }
+	if val !is []json2.Any {
+		return []
+	}
+	mut out := []string{}
+	for item in val.as_array() {
+		if item is string {
+			s := item.str()
+			if s !in out {
+				out << s
+			}
+		}
+	}
+	return out
+}
+
+fn community_plugin_capabilities_escalated(baseline json2.Any, current json2.Any) bool {
+	if baseline !is map[string]json2.Any {
+		return false
+	}
+	if current !is map[string]json2.Any {
+		return false
+	}
+	for key in ['processCommands', 'networkHosts', 'actions', 'providers'] {
+		allowed := community_plugin_cap_list(baseline, key)
+		for item in community_plugin_cap_list(current, key) {
+			if item !in allowed {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 fn community_plugin_declared_capabilities(record CommunityPluginReceipt, plugin_dir string) json2.Any {
@@ -333,29 +442,20 @@ pub fn community_plugin_install_report(opts CommunityPluginOptions) CommandResul
 		os.rmdir_all(stage) or {}
 		return fail_result('plugin install', 'cannot install validated package: ${err.msg()}')
 	}
+	now_ms := time.now().unix_milli().str()
 	receipt := CommunityPluginReceipt{
-		schema_version: 1
+		schema_version: plugin_receipt_schema_version
 		id:             id
 		name:           name
 		version:        version
 		source:         opts.value
 		revision:       revision
-		installed_at:   time.now().unix_milli().str()
+		installed_at:   now_ms
+		install_scope:  'user'
+		user_decision:  'unset'
 	}
 	_, receipts := community_plugin_roots()
-	os.mkdir_all(receipts) or {
-		os.rmdir_all(destination) or {}
-		return fail_result('plugin install', 'cannot create plugin receipt directory: ${err.msg()}')
-	}
-	receipt_path := os.join_path(receipts, '${id}.json')
-	tmp := '${receipt_path}.tmp-${time.now().unix_milli()}'
-	os.write_file(tmp, json2.encode(receipt, escape_unicode: true) + '\n') or {
-		os.rmdir_all(destination) or {}
-		return fail_result('plugin install', 'cannot write plugin receipt: ${err.msg()}')
-	}
-	os.chmod(tmp, 0o600) or {}
-	os.rename(tmp, receipt_path) or {
-		os.rm(tmp) or {}
+	community_plugin_write_receipt(os.join_path(receipts, '${id}.json'), receipt) or {
 		os.rmdir_all(destination) or {}
 		return fail_result('plugin install', 'cannot save plugin receipt: ${err.msg()}')
 	}
@@ -503,29 +603,20 @@ pub fn community_plugin_install_local_report(opts CommunityPluginOptions) Comman
 		os.rmdir_all(stage) or {}
 		return fail_result('plugin install-local', 'cannot install validated package: ${err.msg()}')
 	}
+	now_ms := time.now().unix_milli().str()
 	receipt := CommunityPluginReceipt{
-		schema_version: 1
+		schema_version: plugin_receipt_schema_version
 		id:             id
 		name:           name
 		version:        version
 		source:         source
 		revision:       revision
-		installed_at:   time.now().unix_milli().str()
+		installed_at:   now_ms
+		install_scope:  'user'
+		user_decision:  'unset'
 	}
 	_, receipts := community_plugin_roots()
-	os.mkdir_all(receipts) or {
-		os.rmdir_all(destination) or {}
-		return fail_result('plugin install-local', 'cannot create plugin receipt directory: ${err.msg()}')
-	}
-	receipt_path := os.join_path(receipts, '${id}.json')
-	tmp := '${receipt_path}.tmp-${time.now().unix_milli()}'
-	os.write_file(tmp, json2.encode(receipt, escape_unicode: true) + '\n') or {
-		os.rmdir_all(destination) or {}
-		return fail_result('plugin install-local', 'cannot write plugin receipt: ${err.msg()}')
-	}
-	os.chmod(tmp, 0o600) or {}
-	os.rename(tmp, receipt_path) or {
-		os.rm(tmp) or {}
+	community_plugin_write_receipt(os.join_path(receipts, '${id}.json'), receipt) or {
 		os.rmdir_all(destination) or {}
 		return fail_result('plugin install-local', 'cannot save plugin receipt: ${err.msg()}')
 	}
@@ -653,44 +744,427 @@ fn community_plugin_json_string(value string) string {
 	return json2.encode(value, escape_unicode: true)
 }
 
-pub fn community_plugin_list_report() CommandResult {
-	root, receipts := community_plugin_roots()
-	if !os.is_dir(receipts) {
-		return ok_result('plugin list', 'no community plugins installed', {
-			'plugins': '[]'
-		})
+struct BundledCatalogInfo {
+	root               string
+	catalog_path       string
+	raw                string
+	revision           string
+	entries_list       []PluginCatalogEntry
+	entries            map[string]PluginCatalogEntry
+	signature_present  bool
+	signature_verified bool
+	signature_error    string
+}
+
+struct SystemBundledPlugin {
+	id             string
+	name           string
+	version        string
+	path           string
+	root           string
+	source         string
+	revision       string
+	payload_sha256 string
+	catalog_sha256 string
+	trust          string
+	provenance     string
+	signer         string
+	capabilities   json2.Any
+}
+
+fn community_plugin_minisign_line2(raw string) string {
+	lines := raw.split_into_lines()
+	if lines.len >= 2 {
+		return lines[1].trim_space()
 	}
-	mut list_entries := []CommunityPluginListEntry{}
-	files := os.ls(receipts) or { return fail_result('plugin list', 'cannot read plugin receipts: ${err.msg()}') }
-	for file in files.sorted() {
-		if !file.ends_with('.json') { continue }
-		path := os.join_path(receipts, file)
-		if os.is_link(path) { continue }
-		raw := os.read_file(path) or { continue }
-		record := json2.decode[CommunityPluginReceipt](raw) or { continue }
-		if record.schema_version != 1 || !community_plugin_valid_id(record.id) || file != '${record.id}.json' {
+	if lines.len == 1 {
+		return lines[0].trim_space()
+	}
+	return ''
+}
+
+fn verify_bundled_catalog_signature(catalog_path string, raw string) (bool, bool, string) {
+	sig_path := '${catalog_path}.minisig'
+	pubkey_path := plugins_catalog_pubkey_path()
+	if os.is_link(sig_path) || community_plugin_symlink_component(sig_path).len > 0 {
+		return true, false, 'bundled catalog signature path contains a symbolic link'
+	}
+	if os.is_link(pubkey_path) || community_plugin_symlink_component(pubkey_path).len > 0 {
+		return true, false, 'catalog public key path contains a symbolic link'
+	}
+	has_sig := os.is_file(sig_path)
+	has_pub := os.is_file(pubkey_path)
+	if !has_sig {
+		if has_pub {
+			return false, false, 'bundled catalog.json.minisig is missing while trusted public key exists'
+		}
+		return false, false, ''
+	}
+	if !has_pub {
+		return true, false, 'trusted catalog public key missing at ${pubkey_path}'
+	}
+	if os.file_size(sig_path) > 4096 || os.file_size(pubkey_path) > 4096 {
+		return true, false, 'bundled signature or public key exceeds maximum size'
+	}
+	minisign := find_on_path('minisign')
+	if minisign.len > 0 {
+		rep := run_exec(ExecSpec{
+			prog:        minisign
+			args:        ['-V', '-m', catalog_path, '-x', sig_path, '-p', pubkey_path]
+			timeout_sec: 15
+		})
+		if rep.ok {
+			return true, true, ''
+		}
+		return true, false, 'bundled catalog.json signature verification failed: ${rep.output}'
+	}
+	pub_raw := os.read_file(pubkey_path) or {
+		return true, false, 'cannot read catalog public key: ${err.msg()}'
+	}
+	sig_raw := os.read_file(sig_path) or {
+		return true, false, 'cannot read bundled catalog signature: ${err.msg()}'
+	}
+	pub_b64 := community_plugin_minisign_line2(pub_raw)
+	sig_b64 := community_plugin_minisign_line2(sig_raw)
+	if minisign_verify(pub_b64, sig_b64, raw.bytes()) {
+		return true, true, ''
+	}
+	return true, false, 'bundled catalog.json signature verification failed'
+}
+
+fn load_bundled_catalog_at(dir string) ?BundledCatalogInfo {
+	if os.is_link(dir) || community_plugin_symlink_component(dir).len > 0 || !os.is_dir(dir) {
+		return none
+	}
+	catalog_path := os.join_path(dir, 'catalog.json')
+	if os.is_link(catalog_path) || !os.is_file(catalog_path) {
+		return none
+	}
+	if os.file_size(catalog_path) > u64(plugin_bundled_catalog_max_bytes) {
+		return BundledCatalogInfo{
+			root:            dir
+			catalog_path:    catalog_path
+			signature_error: 'bundled catalog.json exceeds size limit'
+		}
+	}
+	raw := os.read_file(catalog_path) or {
+		return BundledCatalogInfo{
+			root:            dir
+			catalog_path:    catalog_path
+			signature_error: 'cannot read bundled catalog.json: ${err.msg()}'
+		}
+	}
+	sig_present, sig_verified, sig_err := verify_bundled_catalog_signature(catalog_path,
+		raw)
+	entries_list := plugin_catalog_entries(raw)
+	mut by_id := map[string]PluginCatalogEntry{}
+	mut rev := ''
+	for entry in entries_list {
+		if entry.id.len > 0 {
+			by_id[entry.id] = entry
+		}
+		if rev.len == 0 && entry.generated_from.len > 0 {
+			rev = entry.generated_from
+		}
+	}
+	if rev.len == 0 {
+		rev = 'bundled'
+	}
+	return BundledCatalogInfo{
+		root:               dir
+		catalog_path:       catalog_path
+		raw:                raw
+		revision:           rev
+		entries_list:       entries_list
+		entries:            by_id
+		signature_present:  sig_present
+		signature_verified: sig_verified
+		signature_error:    sig_err
+	}
+}
+
+fn find_bundled_catalog() ?BundledCatalogInfo {
+	for dir in system_plugins_dirs() {
+		if info := load_bundled_catalog_at(dir) {
+			return info
+		}
+	}
+	return none
+}
+
+fn discover_system_plugins() map[string]SystemBundledPlugin {
+	mut out := map[string]SystemBundledPlugin{}
+	for dir in system_plugins_dirs() {
+		if os.is_link(dir) || community_plugin_symlink_component(dir).len > 0 || !os.is_dir(dir) {
 			continue
 		}
-		payload := os.join_path(root, record.id)
-		list_entries << CommunityPluginListEntry{
-			id:                    record.id
-			name:                  record.name
-			version:               record.version
-			installed:             os.is_dir(payload)
-			enabled:               record.enabled && os.is_dir(payload)
-			trust:                 community_plugin_trust_state(record, payload)
-			source:                record.source
-			revision:              record.revision
-			catalog_sha256:        record.catalog_sha256
-			capabilities:          community_plugin_declared_capabilities(record, payload)
-			capabilities_verified: record.source == plugin_catalog_source
-				&& record.catalog_capabilities is map[string]json2.Any
-				&& record.catalog_sha256.len > 0
-				&& community_plugin_payload_hash(payload) == record.catalog_sha256
-			rollback_available:    community_plugin_rollback_available(record, record.id, payload)
-			signer:                community_plugin_signer(record, payload)
+		store_dir := os.join_path(dir, 'store')
+		if os.is_link(store_dir) || !os.is_dir(store_dir) {
+			continue
+		}
+		bundled := load_bundled_catalog_at(dir) or { BundledCatalogInfo{} }
+		has_catalog := bundled.catalog_path.len > 0
+		names := os.ls(store_dir) or { continue }
+		for id in names.sorted() {
+			if id in out || !community_plugin_valid_id(id) {
+				continue
+			}
+			payload := os.join_path(store_dir, id)
+			if os.is_link(payload) || !os.is_dir(payload)
+				|| community_plugin_find_symlink(payload).len > 0 {
+				continue
+			}
+			manifest := community_plugin_manifest(payload) or { continue }
+			name := community_plugin_string(manifest['name'] or { json2.Any('') }) or { id }
+			version := community_plugin_string(manifest['version'] or { json2.Any('') }) or {
+				'0.0.0'
+			}
+			digest := plugin_payload_sha256(payload, manifest)
+			mut caps := if 'capabilities' in manifest
+				&& manifest['capabilities'] is map[string]json2.Any {
+				manifest['capabilities']
+			} else {
+				json2.Any(map[string]json2.Any{})
+			}
+			mut trust := 'unverified'
+			mut provenance := 'local'
+			mut signer := ''
+			mut catalog_sha := ''
+			mut rev := digest
+			if has_catalog {
+				if bundled.signature_error.len > 0 {
+					trust = 'unverified'
+					provenance = 'unverified'
+				} else if id in bundled.entries {
+					cat := bundled.entries[id]
+					catalog_sha = cat.sha256
+					if bundled.revision.len > 0 {
+						rev = bundled.revision
+					}
+					if cat.capabilities is map[string]json2.Any {
+						caps = cat.capabilities
+					}
+					if cat.sha256.len > 0 && digest == cat.sha256 {
+						trust = 'official'
+						provenance = 'bundled-official'
+						signer = 'HorneroOS/plugins (official catalogue)'
+					} else {
+						trust = 'modified'
+						provenance = 'bundled-official'
+					}
+				}
+			}
+			out[id] = SystemBundledPlugin{
+				id:             id
+				name:           name
+				version:        version
+				path:           payload
+				root:           dir
+				source:         '${plugin_system_source_prefix}hornero-plugins'
+				revision:       rev
+				payload_sha256: digest
+				catalog_sha256: catalog_sha
+				trust:          trust
+				provenance:     provenance
+				signer:         signer
+				capabilities:   caps
+			}
 		}
 	}
+	return out
+}
+
+fn community_plugin_load_receipts(receipts_dir string) map[string]CommunityPluginReceipt {
+	mut out := map[string]CommunityPluginReceipt{}
+	if !os.is_dir(receipts_dir) || os.is_link(receipts_dir) {
+		return out
+	}
+	files := os.ls(receipts_dir) or { return out }
+	for file in files.sorted() {
+		if !file.ends_with('.json') {
+			continue
+		}
+		path := os.join_path(receipts_dir, file)
+		if os.is_link(path) {
+			continue
+		}
+		raw := os.read_file(path) or { continue }
+		record := json2.decode[CommunityPluginReceipt](raw) or { continue }
+		if !community_plugin_receipt_valid(record, record.id) || file != '${record.id}.json' {
+			continue
+		}
+		out[record.id] = record
+	}
+	return out
+}
+
+fn community_plugin_list_entries() []CommunityPluginListEntry {
+	root, receipts_dir := community_plugin_roots()
+	receipts := community_plugin_load_receipts(receipts_dir)
+	sys_plugins := discover_system_plugins()
+	mut all_ids := []string{}
+	for id, _ in receipts {
+		all_ids << id
+	}
+	for id, _ in sys_plugins {
+		if id !in all_ids {
+			all_ids << id
+		}
+	}
+	all_ids.sort()
+	mut list_entries := []CommunityPluginListEntry{}
+	for id in all_ids {
+		has_receipt := id in receipts
+		has_sys := id in sys_plugins
+		user_payload := os.join_path(root, id)
+		has_user_payload := os.is_dir(user_payload) && !os.is_link(user_payload)
+		if has_receipt {
+			record := receipts[id]
+			scope := if has_user_payload {
+				'user'
+			} else if has_sys && community_plugin_effective_scope(record) == 'system' {
+				'system'
+			} else if has_sys && !os.exists(user_payload) {
+				'system'
+			} else {
+				community_plugin_effective_scope(record)
+			}
+			decision := community_plugin_effective_decision(record)
+			if scope == 'system' && has_sys {
+				sys := sys_plugins[id]
+				mut trust := sys.trust
+				mut signer := sys.signer
+				if trust != 'official' && record.trusted_hash.len > 0
+					&& sys.payload_sha256 == record.trusted_hash {
+					trust = 'trusted'
+					signer = 'you (local trust record)'
+				}
+				mut baseline_caps := record.catalog_capabilities
+				if record.authorized_capabilities is map[string]json2.Any {
+					baseline_caps = record.authorized_capabilities
+				}
+				reauth_required := decision == 'enabled'
+					&& community_plugin_capabilities_escalated(baseline_caps, sys.capabilities)
+				auth_sha := community_plugin_effective_authorized_sha256(record)
+				authorized := decision == 'enabled' && !reauth_required
+					&& trust in ['official', 'trusted', 'signed']
+					&& (auth_sha == sys.payload_sha256
+						|| (trust == 'official' && auth_sha.len > 0))
+				enabled := decision == 'enabled' && authorized && !reauth_required
+				list_entries << CommunityPluginListEntry{
+					id:                    id
+					name:                  sys.name
+					version:               sys.version
+					installed:             true
+					enabled:               enabled
+					trust:                 trust
+					source:                if record.source.len > 0 {
+						record.source
+					} else {
+						sys.source
+					}
+					revision:              sys.revision
+					catalog_sha256:        sys.catalog_sha256
+					capabilities:          sys.capabilities
+					capabilities_verified: trust == 'official'
+					rollback_available:    false
+					signer:                signer
+					scope:                 'system'
+					path:                  sys.path
+					provenance:            sys.provenance
+					authorized:            authorized
+					user_decision:         decision
+					update_available:      false
+					reauth_required:       reauth_required
+				}
+				continue
+			}
+			// User-scoped plugin entry (with v1 backward compatibility).
+			trust := community_plugin_trust_state(record, user_payload)
+			caps := community_plugin_declared_capabilities(record, user_payload)
+			reauth_required := decision == 'enabled'
+				&& record.authorized_capabilities is map[string]json2.Any
+				&& community_plugin_capabilities_escalated(record.authorized_capabilities,
+					caps)
+			provenance := if record.source == plugin_catalog_source {
+				'catalog-official'
+			} else if trust == 'signed' {
+				'signed'
+			} else {
+				'local'
+			}
+			auth_sha := community_plugin_effective_authorized_sha256(record)
+			cur_sha := if has_user_payload {
+				community_plugin_payload_hash(user_payload)
+			} else {
+				''
+			}
+			authorized := has_user_payload && record.enabled && decision == 'enabled'
+				&& !reauth_required && trust in ['official', 'trusted', 'signed']
+				&& (auth_sha.len == 0 || auth_sha == cur_sha || trust == 'official')
+			list_entries << CommunityPluginListEntry{
+				id:                    record.id
+				name:                  record.name
+				version:               record.version
+				installed:             has_user_payload
+				enabled:               record.enabled && has_user_payload && !reauth_required
+				trust:                 trust
+				source:                record.source
+				revision:              record.revision
+				catalog_sha256:        record.catalog_sha256
+				capabilities:          caps
+				capabilities_verified: record.source == plugin_catalog_source
+					&& record.catalog_capabilities is map[string]json2.Any
+					&& record.catalog_sha256.len > 0
+					&& cur_sha == record.catalog_sha256
+				rollback_available:    community_plugin_rollback_available(record, record.id,
+					user_payload)
+				signer:                community_plugin_signer(record, user_payload)
+				scope:                 'user'
+				path:                  user_payload
+				provenance:            provenance
+				authorized:            authorized
+				user_decision:         decision
+				update_available:      false
+				reauth_required:       reauth_required
+			}
+			continue
+		}
+		if has_sys {
+			sys := sys_plugins[id]
+			list_entries << CommunityPluginListEntry{
+				id:                    sys.id
+				name:                  sys.name
+				version:               sys.version
+				installed:             true
+				enabled:               false
+				trust:                 sys.trust
+				source:                sys.source
+				revision:              sys.revision
+				catalog_sha256:        sys.catalog_sha256
+				capabilities:          sys.capabilities
+				capabilities_verified: sys.trust == 'official'
+				rollback_available:    false
+				signer:                sys.signer
+				scope:                 'system'
+				path:                  sys.path
+				provenance:            sys.provenance
+				authorized:            false
+				user_decision:         'unset'
+				update_available:      false
+				reauth_required:       false
+			}
+		}
+	}
+	return list_entries
+}
+
+pub fn community_plugin_list_report() CommandResult {
+	_, receipts := community_plugin_roots()
+	if os.is_link(receipts) {
+		return fail_result('plugin list', 'cannot read plugin receipts: symlinked receipts directory')
+	}
+	list_entries := community_plugin_list_entries()
 	data := json2.encode(list_entries, escape_unicode: true)
 	return ok_result('plugin list', if list_entries.len > 0 {
 		'${list_entries.len} community plugin receipt(s)'
@@ -715,14 +1189,69 @@ pub fn community_plugin_remove_report(opts CommunityPluginOptions) CommandResult
 	if os.is_link(payload) || os.is_link(receipt) {
 		return plugin_fail('plugin remove', 'unsafe-path', 'refusing to follow a symbolic link in the owned plugin paths')
 	}
-	if !os.is_file(receipt) {
+	sys_plugins := discover_system_plugins()
+	has_sys := id in sys_plugins
+	has_receipt := os.is_file(receipt)
+	if !has_receipt && !has_sys {
 		return plugin_fail('plugin remove', 'not-installed', 'no Hornero receipt owns plugin ${id}')
 	}
-	record := json2.decode[CommunityPluginReceipt](os.read_file(receipt) or { '' }) or {
-		return plugin_fail('plugin remove', 'receipt-invalid', 'plugin receipt is malformed; refusing to remove unverified data')
+	mut record := CommunityPluginReceipt{}
+	if has_receipt {
+		record = json2.decode[CommunityPluginReceipt](os.read_file(receipt) or { '' }) or {
+			return plugin_fail('plugin remove', 'receipt-invalid', 'plugin receipt is malformed; refusing to remove unverified data')
+		}
+		if !community_plugin_receipt_valid(record, id) {
+			return plugin_fail('plugin remove', 'receipt-invalid', 'plugin receipt does not own the requested plugin id')
+		}
 	}
-	if record.schema_version != 1 || record.id != id {
-		return plugin_fail('plugin remove', 'receipt-invalid', 'plugin receipt does not own the requested plugin id')
+	has_user_payload := os.is_dir(payload)
+	if !has_user_payload && has_sys {
+		sys := sys_plugins[id]
+		was_enabled := has_receipt && record.enabled
+		if opts.dry_run {
+			return ok_result('plugin remove', 'would mark system-bundled plugin ${id} as removed in user state (${receipt}) without touching read-only system files at ${sys.path}.', {
+				'dry_run':       'true'
+				'id':            id
+				'version':       sys.version
+				'was_enabled':   was_enabled.str()
+				'rollback_copy': 'false'
+				'scope':         'system'
+				'user_decision': 'removed'
+			})
+		}
+		now_ms := time.now().unix_milli().str()
+		next_record := CommunityPluginReceipt{
+			schema_version:       plugin_receipt_schema_version
+			id:                   id
+			name:                 sys.name
+			version:              sys.version
+			source:               sys.source
+			revision:             sys.revision
+			installed_at:         if has_receipt && record.installed_at.len > 0 {
+				record.installed_at
+			} else {
+				now_ms
+			}
+			enabled:              false
+			user_decision:        'removed'
+			authorized_sha256:    ''
+			install_scope:        'system'
+			catalog_sha256:       sys.catalog_sha256
+			catalog_capabilities: sys.capabilities
+			decision_source:      'cli'
+			decision_at:          now_ms
+		}
+		community_plugin_write_receipt(receipt, next_record) or {
+			return plugin_fail('plugin remove', 'io-failed', 'cannot save plugin receipt: ${err.msg()}')
+		}
+		return ok_result('plugin remove', 'marked system-bundled plugin ${id} as removed in user state. System files at ${sys.path} remain read-only; upgrades preserve this decision.', {
+			'id':            id
+			'version':       sys.version
+			'was_enabled':   was_enabled.str()
+			'rollback_copy': 'false'
+			'scope':         'system'
+			'user_decision': 'removed'
+		})
 	}
 	// The rollback copy kept by `plugin catalog update` and a staged
 	// rollback leftover are receipt-owned too: removing the plugin must
@@ -758,7 +1287,25 @@ pub fn community_plugin_remove_report(opts CommunityPluginOptions) CommandResult
 	for sibling in siblings {
 		os.rmdir_all(sibling) or { return plugin_fail('plugin remove', 'io-failed', 'cannot remove the kept rollback copy: ${err.msg()}') }
 	}
-	os.rm(receipt) or { return plugin_fail('plugin remove', 'io-failed', 'cannot remove plugin receipt: ${err.msg()}') }
+	if has_sys {
+		sys := sys_plugins[id]
+		now_ms := time.now().unix_milli().str()
+		record.schema_version = plugin_receipt_schema_version
+		record.install_scope = 'system'
+		record.enabled = false
+		record.user_decision = 'removed'
+		record.authorized_sha256 = ''
+		record.decision_source = 'cli'
+		record.decision_at = now_ms
+		record.source = sys.source
+		record.version = sys.version
+		record.catalog_sha256 = sys.catalog_sha256
+		community_plugin_write_receipt(receipt, record) or {
+			return plugin_fail('plugin remove', 'io-failed', 'cannot save plugin receipt: ${err.msg()}')
+		}
+	} else {
+		os.rm(receipt) or { return plugin_fail('plugin remove', 'io-failed', 'cannot remove plugin receipt: ${err.msg()}') }
+	}
 	return ok_result('plugin remove', 'removed Hornero-owned data for ${id}. A running shell drops it after `qs ipc call plugins reload` (or Settings > Extensions > Reload plugin list). Its settings in the shell configuration are kept, so a reinstall picks them up.', {
 		'id':            id
 		'version':       record.version
@@ -782,16 +1329,120 @@ fn community_plugin_set_enabled_report(opts CommunityPluginOptions, enable bool)
 	if os.is_link(payload) || os.is_link(receipt_path) {
 		return plugin_fail('plugin ${verb}', 'unsafe-path', 'refusing to follow a symbolic link in the owned plugin paths')
 	}
-	if !os.is_file(receipt_path) {
+	sys_plugins := discover_system_plugins()
+	has_sys := id in sys_plugins
+	has_user_payload := os.is_dir(payload)
+	has_receipt := os.is_file(receipt_path)
+
+	if !has_user_payload && has_sys {
+		sys := sys_plugins[id]
+		mut record := CommunityPluginReceipt{}
+		if has_receipt {
+			record = json2.decode[CommunityPluginReceipt](os.read_file(receipt_path) or { '' }) or {
+				return plugin_fail('plugin ${verb}', 'receipt-invalid', 'plugin receipt is malformed; refusing to change lifecycle state')
+			}
+			if !community_plugin_receipt_valid(record, id) {
+				return plugin_fail('plugin ${verb}', 'receipt-invalid', 'plugin receipt does not own the requested plugin id')
+			}
+		}
+		if enable {
+			community_plugin_run_validator(sys.path) or {
+				return plugin_fail('plugin enable', 'validation-failed', 'system payload no longer validates, so it stays disabled: ${err.msg()}')
+			}
+			mut trust := sys.trust
+			if trust != 'official' && has_receipt && record.trusted_hash.len > 0
+				&& sys.payload_sha256 == record.trusted_hash {
+				trust = 'trusted'
+			}
+			if !opts.dry_run && trust !in ['official', 'trusted', 'signed'] {
+				return plugin_fail('plugin enable', 'trust-required', 'system-bundled plugin ${id} is ${trust}; cannot verify official provenance. Check /etc/hornero/plugins-catalog.pub and catalog.json.minisig, or trust explicitly.')
+			}
+		}
+		current_decision := if has_receipt {
+			community_plugin_effective_decision(record)
+		} else {
+			'unset'
+		}
+		target_decision := if enable { 'enabled' } else { 'disabled' }
+		if enable && record.enabled && current_decision == 'enabled'
+			&& community_plugin_effective_authorized_sha256(record) == sys.payload_sha256 {
+			return ok_result('plugin enable', 'plugin ${id} is already enabled; nothing changed', {
+				'id':            id
+				'enabled':       'true'
+				'scope':         'system'
+				'user_decision': 'enabled'
+			})
+		}
+		if !enable && current_decision == 'disabled' && !record.enabled {
+			return ok_result('plugin disable', 'plugin ${id} is already disabled; nothing changed', {
+				'id':            id
+				'enabled':       'false'
+				'scope':         'system'
+				'user_decision': 'disabled'
+			})
+		}
+		if opts.dry_run {
+			return ok_result('plugin ${verb}', 'would mark system-bundled plugin ${id} as ${verb}d in user receipt ${receipt_path}. Running QML has full user privileges and is not sandboxed.', {
+				'dry_run':       'true'
+				'id':            id
+				'scope':         'system'
+				'user_decision': target_decision
+			})
+		}
+		now_ms := time.now().unix_milli().str()
+		next_record := CommunityPluginReceipt{
+			schema_version:          plugin_receipt_schema_version
+			id:                      id
+			name:                    sys.name
+			version:                 sys.version
+			source:                  sys.source
+			revision:                sys.revision
+			installed_at:            if has_receipt && record.installed_at.len > 0 {
+				record.installed_at
+			} else {
+				now_ms
+			}
+			enabled:                 enable
+			trusted_hash:            record.trusted_hash
+			catalog_sha256:          sys.catalog_sha256
+			catalog_capabilities:    sys.capabilities
+			user_decision:           target_decision
+			authorized_sha256:       if enable { sys.payload_sha256 } else { '' }
+			install_scope:           'system'
+			authorized_capabilities: if enable {
+				sys.capabilities
+			} else {
+				json2.Any(map[string]json2.Any{})
+			}
+			decision_source:         'cli'
+			decision_at:             now_ms
+		}
+		community_plugin_write_receipt(receipt_path, next_record) or {
+			return plugin_fail('plugin ${verb}', 'io-failed', 'cannot save plugin receipt: ${err.msg()}')
+		}
+		state := if enable { 'enabled' } else { 'disabled' }
+		return ok_result('plugin ${verb}', 'plugin ${id} ${state}. ${if enable {
+			'A running shell picks it up with `qs ipc call plugins reload` (or Settings > Extensions > Reload plugin list), otherwise at next start. Reminder: plugin QML runs with your user privileges; it is not sandboxed.'
+		} else {
+			'A running shell stops hosting it after `qs ipc call plugins reload` (or Settings > Extensions > Reload plugin list); it is not loaded at next start.'
+		}}', {
+			'id':            id
+			'enabled':       enable.str()
+			'scope':         'system'
+			'user_decision': target_decision
+		})
+	}
+
+	if !has_receipt {
 		return plugin_fail('plugin ${verb}', 'not-installed', 'no Hornero receipt owns plugin ${id}. Install it first: horneroctl plugin install <https-url> --yes')
 	}
 	mut record := json2.decode[CommunityPluginReceipt](os.read_file(receipt_path) or { '' }) or {
 		return plugin_fail('plugin ${verb}', 'receipt-invalid', 'plugin receipt is malformed; refusing to change lifecycle state')
 	}
-	if record.schema_version != 1 || record.id != id {
+	if !community_plugin_receipt_valid(record, id) {
 		return plugin_fail('plugin ${verb}', 'receipt-invalid', 'plugin receipt does not own the requested plugin id')
 	}
-	if !os.is_dir(payload) {
+	if !has_user_payload {
 		return plugin_fail('plugin ${verb}', 'payload-missing', 'plugin payload is missing at ${payload}; reinstall the package before changing its state')
 	}
 	if enable {
@@ -808,11 +1459,15 @@ fn community_plugin_set_enabled_report(opts CommunityPluginOptions, enable bool)
 			return plugin_fail('plugin enable', 'trust-required', 'plugin ${id} is ${trust}: it did not come from the official catalogue, and no trust is recorded for the current payload. Review the code, then run: horneroctl plugin trust ${id} --yes')
 		}
 	}
-	if record.enabled == enable {
+	target_decision := if enable { 'enabled' } else { 'disabled' }
+	current_decision := community_plugin_effective_decision(record)
+	if record.enabled == enable && current_decision == target_decision {
 		state := if enable { 'enabled' } else { 'disabled' }
 		return ok_result('plugin ${verb}', 'plugin ${id} is already ${state}; nothing changed', {
-			'id':      id
-			'enabled': enable.str()
+			'id':            id
+			'enabled':       enable.str()
+			'scope':         'user'
+			'user_decision': target_decision
 		})
 	}
 	if opts.dry_run {
@@ -821,14 +1476,20 @@ fn community_plugin_set_enabled_report(opts CommunityPluginOptions, enable bool)
 			'id':      id
 		})
 	}
+	now_ms := time.now().unix_milli().str()
+	cur_hash := community_plugin_payload_hash(payload)
+	caps := community_plugin_declared_capabilities(record, payload)
+	record.schema_version = plugin_receipt_schema_version
+	record.install_scope = 'user'
 	record.enabled = enable
-	tmp := '${receipt_path}.tmp-${time.now().unix_milli()}'
-	os.write_file(tmp, json2.encode(record, escape_unicode: true) + '\n') or {
-		return plugin_fail('plugin ${verb}', 'io-failed', 'cannot write plugin receipt: ${err.msg()}')
+	record.user_decision = target_decision
+	record.decision_source = 'cli'
+	record.decision_at = now_ms
+	if enable {
+		record.authorized_sha256 = cur_hash
+		record.authorized_capabilities = caps
 	}
-	os.chmod(tmp, 0o600) or {}
-	os.rename(tmp, receipt_path) or {
-		os.rm(tmp) or {}
+	community_plugin_write_receipt(receipt_path, record) or {
 		return plugin_fail('plugin ${verb}', 'io-failed', 'cannot save plugin receipt: ${err.msg()}')
 	}
 	state := if enable { 'enabled' } else { 'disabled' }
@@ -837,8 +1498,10 @@ fn community_plugin_set_enabled_report(opts CommunityPluginOptions, enable bool)
 	} else {
 		'A running shell stops hosting it after `qs ipc call plugins reload` (or Settings > Extensions > Reload plugin list); it is not loaded at next start.'
 	}}', {
-		'id':      id
-		'enabled': enable.str()
+		'id':            id
+		'enabled':       enable.str()
+		'scope':         'user'
+		'user_decision': target_decision
 	})
 }
 
@@ -851,7 +1514,7 @@ fn community_plugin_payload_hash(payload string) string {
 
 fn community_plugin_rollback_available(record CommunityPluginReceipt, id string, payload string) bool {
 	previous := '${payload}.previous'
-	if record.schema_version != 1 || record.id != id || record.source != plugin_catalog_source
+	if !community_plugin_receipt_valid(record, id) || record.source != plugin_catalog_source
 		|| record.previous_payload_sha256.len == 0 || os.is_link(payload) || os.is_link(previous)
 		|| !os.is_dir(previous) {
 		return false
@@ -1013,22 +1676,45 @@ pub fn community_plugin_trust_report(opts CommunityPluginOptions) CommandResult 
 		return plugin_fail('plugin trust', 'invalid-id', 'invalid plugin id.\nExample: horneroctl plugin trust example-clock --dry-run')
 	}
 	root, receipts := community_plugin_roots()
-	payload := os.join_path(root, id)
+	user_payload := os.join_path(root, id)
 	receipt_path := os.join_path(receipts, '${id}.json')
-	if os.is_link(payload) || os.is_link(receipt_path) {
+	if os.is_link(user_payload) || os.is_link(receipt_path) {
 		return plugin_fail('plugin trust', 'unsafe-path', 'refusing to follow a symbolic link in the owned plugin paths')
 	}
-	if !os.is_file(receipt_path) {
-		return plugin_fail('plugin trust', 'not-installed', 'no Hornero receipt owns plugin ${id}. Install it first: horneroctl plugin install <https-url> --yes')
+	sys_plugins := discover_system_plugins()
+	has_sys := id in sys_plugins
+	has_user := os.is_dir(user_payload)
+	has_receipt := os.is_file(receipt_path)
+	if !has_user && !has_sys {
+		if !has_receipt {
+			return plugin_fail('plugin trust', 'not-installed', 'no Hornero receipt owns plugin ${id}. Install it first: horneroctl plugin install <https-url> --yes')
+		}
+		return plugin_fail('plugin trust', 'payload-missing', 'plugin payload is missing at ${user_payload}; reinstall before trusting it')
 	}
-	mut record := json2.decode[CommunityPluginReceipt](os.read_file(receipt_path) or { '' }) or {
-		return plugin_fail('plugin trust', 'receipt-invalid', 'plugin receipt is malformed; refusing to record trust')
-	}
-	if record.schema_version != 1 || record.id != id {
-		return plugin_fail('plugin trust', 'receipt-invalid', 'plugin receipt does not own the requested plugin id')
-	}
-	if !os.is_dir(payload) {
-		return plugin_fail('plugin trust', 'payload-missing', 'plugin payload is missing at ${payload}; reinstall before trusting it')
+	payload := if has_user { user_payload } else { sys_plugins[id].path }
+	mut record := CommunityPluginReceipt{}
+	if has_receipt {
+		record = json2.decode[CommunityPluginReceipt](os.read_file(receipt_path) or { '' }) or {
+			return plugin_fail('plugin trust', 'receipt-invalid', 'plugin receipt is malformed; refusing to record trust')
+		}
+		if !community_plugin_receipt_valid(record, id) {
+			return plugin_fail('plugin trust', 'receipt-invalid', 'plugin receipt does not own the requested plugin id')
+		}
+	} else if !has_user && has_sys {
+		sys := sys_plugins[id]
+		record = CommunityPluginReceipt{
+			schema_version:       plugin_receipt_schema_version
+			id:                   id
+			name:                 sys.name
+			version:              sys.version
+			source:               sys.source
+			revision:             sys.revision
+			installed_at:         time.now().unix_milli().str()
+			install_scope:        'system'
+			user_decision:        'unset'
+			catalog_sha256:       sys.catalog_sha256
+			catalog_capabilities: sys.capabilities
+		}
 	}
 	community_plugin_run_validator(payload) or {
 		return plugin_fail('plugin trust', 'validation-failed', 'payload does not validate, so it cannot be trusted: ${err.msg()}')
@@ -1049,18 +1735,23 @@ pub fn community_plugin_trust_report(opts CommunityPluginOptions) CommandResult 
 		return plugin_fail('plugin trust', 'confirmation-required', 'refusing to record trust without --yes (preview with --dry-run).\nExample: horneroctl plugin trust ${id} --dry-run')
 	}
 	was_trusted := community_plugin_trust_state(record, payload) in ['official', 'trusted', 'signed']
+	now_ms := time.now().unix_milli().str()
+	record.schema_version = plugin_receipt_schema_version
+	record.install_scope = if has_user { 'user' } else { 'system' }
 	record.trusted_hash = hash
+	record.authorized_sha256 = hash
+	record.decision_source = 'cli'
+	record.decision_at = now_ms
 	// Trust records review of a specific payload; it is never an implicit
 	// enable. If a previously enabled payload lost integrity, keep it disabled
 	// after trust so the user must explicitly enable it again.
-	if !was_trusted { record.enabled = false }
-	tmp := '${receipt_path}.tmp-${time.now().unix_milli()}'
-	os.write_file(tmp, json2.encode(record, escape_unicode: true) + '\n') or {
-		return plugin_fail('plugin trust', 'io-failed', 'cannot write plugin receipt: ${err.msg()}')
+	if !was_trusted {
+		record.enabled = false
+		if record.user_decision == '' || record.user_decision == 'enabled' {
+			record.user_decision = 'disabled'
+		}
 	}
-	os.chmod(tmp, 0o600) or {}
-	os.rename(tmp, receipt_path) or {
-		os.rm(tmp) or {}
+	community_plugin_write_receipt(receipt_path, record) or {
 		return plugin_fail('plugin trust', 'io-failed', 'cannot save plugin receipt: ${err.msg()}')
 	}
 	enabled_text := if record.enabled {
@@ -1274,7 +1965,14 @@ fn plugin_catalog_cache_screenshots(stage string, entry PluginCatalogEntry) []js
 		if !plugin_screenshot_path_safe(path) || want.len != 64 || !community_plugin_lower_hex(want) {
 			continue
 		}
-		source := os.join_path(stage, path)
+		ext := os.file_ext(path).to_lower()
+		mut source := os.join_path(stage, path)
+		if !os.is_file(source) {
+			bundled_shot := os.join_path(stage, 'screenshots', '${want}${ext}')
+			if os.is_file(bundled_shot) {
+				source = bundled_shot
+			}
+		}
 		if os.is_link(source) || !os.is_file(source) || os.file_size(source) > plugin_screenshot_max_bytes {
 			continue
 		}
@@ -1282,7 +1980,6 @@ fn plugin_catalog_cache_screenshots(stage string, entry PluginCatalogEntry) []js
 		if sha256.sum(bytes).hex() != want {
 			continue
 		}
-		ext := os.file_ext(path).to_lower()
 		target := os.join_path(cache, '${want}${ext}')
 		if !os.is_file(target) || os.is_link(target) {
 			os.mkdir_all(cache) or { continue }
@@ -1472,41 +2169,95 @@ fn copy_dir(src string, dst string) ! {
 }
 
 pub fn community_plugin_catalog_report() CommandResult {
-	stage, revision := community_plugin_clone_catalog('') or {
-		return plugin_fail('plugin catalog', 'catalogue-unavailable', err.msg())
+	return community_plugin_catalog_report_with_options(CommunityPluginOptions{})
+}
+
+pub fn community_plugin_catalog_report_with_options(opts CommunityPluginOptions) CommandResult {
+	url_override := os.getenv('HORNERO_PLUGINS_CATALOG_URL')
+	force_offline := opts.offline || os.getenv('HORNERO_PLUGINS_OFFLINE') == '1'
+	mut stage := ''
+	mut revision := ''
+	mut catalog_source := plugin_catalog_source
+	mut offline_bundled := false
+	mut cleanup_stage := false
+	if url_override.len == 0 {
+		if bundled := find_bundled_catalog() {
+			if bundled.signature_error.len > 0 {
+				return plugin_fail('plugin catalog', 'catalogue-invalid', bundled.signature_error)
+			}
+			stage = bundled.root
+			revision = bundled.revision
+			catalog_source = 'bundled://${bundled.catalog_path}'
+			offline_bundled = true
+		} else if force_offline {
+			return plugin_fail('plugin catalog', 'catalogue-unavailable', 'no local bundled plugin catalog found under system plugin directories')
+		}
+	}
+	if stage.len == 0 {
+		if force_offline && url_override.len == 0 {
+			return plugin_fail('plugin catalog', 'catalogue-unavailable', 'offline mode requested and no bundled catalog.json exists')
+		}
+		cloned_stage, cloned_rev := community_plugin_clone_catalog('') or {
+			return plugin_fail('plugin catalog', 'catalogue-unavailable', err.msg())
+		}
+		stage = cloned_stage
+		revision = cloned_rev
+		cleanup_stage = true
 	}
 	defer {
-		os.rmdir_all(stage) or {}
+		if cleanup_stage && stage.len > 0 {
+			os.rmdir_all(stage) or {}
+		}
 	}
 	raw := os.read_file(os.join_path(stage, 'catalog.json')) or {
 		return plugin_fail('plugin catalog', 'catalogue-invalid', 'catalogue has no catalog.json')
 	}
 	entries := plugin_catalog_entries(raw)
 	root, receipts := community_plugin_roots()
+	sys_plugins := discover_system_plugins()
 	mut lines := []string{}
 	mut rows := []json2.Any{}
 	for e in entries {
 		receipt := os.join_path(receipts, '${e.id}.json')
-		state := if os.is_file(receipt) { 'installed' } else { 'available' }
+		has_receipt := os.is_file(receipt) && !os.is_link(receipt)
+		has_sys := e.id in sys_plugins
+		user_payload := os.join_path(root, e.id)
+		has_user_payload := os.is_dir(user_payload) && !os.is_link(user_payload)
+		state := if has_receipt || has_sys { 'installed' } else { 'available' }
 		mut rollback_available := false
 		mut local := PluginCatalogInstallState{}
-		if state == 'installed' && !os.is_link(receipt) {
+		if has_receipt {
 			raw_receipt := os.read_file(receipt) or { '' }
 			record := json2.decode[CommunityPluginReceipt](raw_receipt) or {
 				CommunityPluginReceipt{}
 			}
-			payload := os.join_path(root, e.id)
-			rollback_available = community_plugin_rollback_available(record, e.id, payload)
-			// Update means: the catalogue now ships a different payload
-			// than the one this receipt recorded. URL installs of the same
-			// id are never offered a catalogue update (re-sourcing is
-			// refused by `plugin catalog update`).
+			if has_user_payload || !has_sys {
+				rollback_available = community_plugin_rollback_available(record, e.id,
+					user_payload)
+				local = PluginCatalogInstallState{
+					installed_version: record.version
+					enabled:           record.enabled && has_user_payload
+					update_available:  record.source == plugin_catalog_source
+						&& (record.version != e.version || record.catalog_sha256 != e.sha256)
+					source:            record.source
+				}
+			} else if has_sys {
+				sys := sys_plugins[e.id]
+				decision := community_plugin_effective_decision(record)
+				local = PluginCatalogInstallState{
+					installed_version: sys.version
+					enabled:           decision == 'enabled' && record.enabled
+					update_available:  sys.version != e.version || sys.payload_sha256 != e.sha256
+					source:            sys.source
+				}
+			}
+		} else if has_sys {
+			sys := sys_plugins[e.id]
 			local = PluginCatalogInstallState{
-				installed_version: record.version
-				enabled:           record.enabled && os.is_dir(payload)
-				update_available:  record.source == plugin_catalog_source
-					&& (record.version != e.version || record.catalog_sha256 != e.sha256)
-				source:            record.source
+				installed_version: sys.version
+				enabled:           false
+				update_available:  sys.version != e.version || sys.payload_sha256 != e.sha256
+				source:            sys.source
 			}
 		}
 		update_note := if local.update_available {
@@ -1520,8 +2271,9 @@ pub fn community_plugin_catalog_report() CommandResult {
 	}
 	return ok_result('plugin catalog', 'Official HorneroOS catalogue (${entries.len} plugins):\n${lines.join('\n')}', {
 		'plugins':  json2.encode(rows, escape_unicode: true)
-		'source':   plugin_catalog_source
+		'source':   catalog_source
 		'revision': revision
+		'offline':  offline_bundled.str()
 	})
 }
 
@@ -1585,13 +2337,15 @@ pub fn community_plugin_catalog_install_report(id string, opts CommunityPluginOp
 		return plugin_fail('plugin catalog install', 'io-failed', 'cannot copy validated package: ${err.msg()}')
 	}
 	receipt := CommunityPluginReceipt{
-		schema_version:       1
+		schema_version:       plugin_receipt_schema_version
 		id:                   found.id
 		name:                 found.name
 		version:              found.version
 		source:               plugin_catalog_source
 		revision:             revision
 		installed_at:         time.now().unix_milli().str()
+		install_scope:        'user'
+		user_decision:        'unset'
 		catalog_sha256:       digest
 		catalog_capabilities: found.capabilities
 	}
@@ -1648,7 +2402,7 @@ pub fn community_plugin_catalog_update_report(id string, opts CommunityPluginOpt
 	mut record := json2.decode[CommunityPluginReceipt](os.read_file(receipt_path) or { '' }) or {
 		return plugin_fail('plugin catalog update', 'receipt-invalid', 'plugin receipt is malformed; refusing to update unverified data')
 	}
-	if record.schema_version != 1 || record.id != id {
+	if !community_plugin_receipt_valid(record, id) {
 		return plugin_fail('plugin catalog update', 'receipt-invalid', 'plugin receipt does not own the requested plugin id')
 	}
 	if record.source != plugin_catalog_source {
@@ -1742,6 +2496,8 @@ pub fn community_plugin_catalog_update_report(id string, opts CommunityPluginOpt
 	record.previous_version = record.version
 	record.previous_payload_sha256 = old_payload_digest
 	record.previous_trusted_hash = old_trusted_hash
+	record.schema_version = plugin_receipt_schema_version
+	record.install_scope = 'user'
 	record.id = found.id
 	record.name = found.name
 	record.version = found.version
@@ -1749,8 +2505,19 @@ pub fn community_plugin_catalog_update_report(id string, opts CommunityPluginOpt
 	record.revision = revision
 	record.installed_at = time.now().unix_milli().str()
 	record.enabled = enabled_before && was_integrity_trusted
+	record.user_decision = if record.enabled {
+		'enabled'
+	} else if community_plugin_effective_decision(record) in ['disabled', 'removed'] {
+		community_plugin_effective_decision(record)
+	} else {
+		'unset'
+	}
 	record.catalog_sha256 = digest
 	record.catalog_capabilities = found.capabilities
+	if record.enabled {
+		record.authorized_sha256 = digest
+		record.authorized_capabilities = found.capabilities
+	}
 	tmp := '${receipt_path}.tmp-${time.now().unix_milli()}'
 	os.write_file(tmp, json2.encode(record, escape_unicode: true) + '\n') or {
 		os.rmdir_all(destination) or {}
@@ -1806,7 +2573,7 @@ pub fn community_plugin_catalog_rollback_report(id string, opts CommunityPluginO
 	mut record := json2.decode[CommunityPluginReceipt](os.read_file(receipt_path) or { '' }) or {
 		return plugin_fail('plugin catalog rollback', 'receipt-invalid', 'plugin receipt is malformed; refusing to roll back unverified data')
 	}
-	if record.schema_version != 1 || record.id != id {
+	if !community_plugin_receipt_valid(record, id) {
 		return plugin_fail('plugin catalog rollback', 'receipt-invalid', 'plugin receipt does not own the requested plugin id')
 	}
 	prev_manifest := community_plugin_manifest(previous) or {
@@ -1841,6 +2608,8 @@ pub fn community_plugin_catalog_rollback_report(id string, opts CommunityPluginO
 		return plugin_fail('plugin catalog rollback', 'io-failed', 'cannot restore the kept payload')
 	}
 	enabled_before := record.enabled
+	record.schema_version = plugin_receipt_schema_version
+	record.install_scope = 'user'
 	record.version = if record.previous_version.len > 0 {
 		record.previous_version
 	} else {
