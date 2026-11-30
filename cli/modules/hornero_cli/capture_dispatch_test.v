@@ -13,8 +13,9 @@ const cap_dtest_base = '/tmp/hx-capture-dtest'
 
 fn cap_dispatch_keys() []string {
 	return ['HORNERO_SSS_BIN', 'HORNERO_GPU_SCREEN_RECORDER_BIN', 'HORNERO_RECORDER_MATCH',
-		'HORNERO_COPYQ_BIN', 'HORNERO_CLIPHIST_BIN', 'HORNERO_WL_PASTE_BIN', 'XDG_SESSION_TYPE',
-		'XDG_PICTURES_DIR', 'XDG_VIDEOS_DIR', 'CAELESTIA_RECORDINGS_DIR', 'XDG_STATE_HOME']
+		'HORNERO_COPYQ_BIN', 'HORNERO_CLIPHIST_BIN', 'HORNERO_WL_PASTE_BIN', 'HORNERO_NOTIFY_BIN',
+		'HORNERO_NOTIFY_TEST_LOG', 'XDG_SESSION_TYPE', 'XDG_PICTURES_DIR', 'XDG_VIDEOS_DIR',
+		'CAELESTIA_RECORDINGS_DIR', 'XDG_STATE_HOME']
 }
 
 fn cap_dispatch_setup() map[string]string {
@@ -43,7 +44,10 @@ fn cap_dispatch_setup() map[string]string {
 	os.write_file(base + '/bin/fake-wl-paste', '#!/bin/sh\nprintf "hello-clipboard"\nexit 0\n') or {
 		assert false
 	}
-	for b in ['fake-sss', 'fake-gsr', 'fake-copyq', 'fake-cliphist', 'fake-wl-paste'] {
+	os.write_file(base + '/bin/fake-notify', '#!/bin/sh\nprintf "%s\\n" "\$@" >> "\$HORNERO_NOTIFY_TEST_LOG"\nexit 0\n') or {
+		assert false
+	}
+	for b in ['fake-sss', 'fake-gsr', 'fake-copyq', 'fake-cliphist', 'fake-wl-paste', 'fake-notify'] {
 		os.chmod(base + '/bin/' + b, 0o755) or { assert false }
 	}
 	os.setenv('HORNERO_SSS_BIN', base + '/bin/fake-sss', true)
@@ -52,6 +56,8 @@ fn cap_dispatch_setup() map[string]string {
 	os.setenv('HORNERO_COPYQ_BIN', base + '/bin/fake-copyq', true)
 	os.setenv('HORNERO_CLIPHIST_BIN', base + '/bin/fake-cliphist', true)
 	os.setenv('HORNERO_WL_PASTE_BIN', base + '/bin/fake-wl-paste', true)
+	os.setenv('HORNERO_NOTIFY_BIN', base + '/bin/fake-notify', true)
+	os.setenv('HORNERO_NOTIFY_TEST_LOG', base + '/notify.log', true)
 	os.setenv('XDG_SESSION_TYPE', 'x11', true)
 	os.setenv('XDG_PICTURES_DIR', base + '/pictures', true)
 	os.setenv('XDG_VIDEOS_DIR', base + '/videos', true)
@@ -66,6 +72,7 @@ fn cap_dispatch_break_backends() {
 	os.setenv('HORNERO_COPYQ_BIN', '/nonexistent-copyq-hornero-test', true)
 	os.setenv('HORNERO_CLIPHIST_BIN', '/nonexistent-cliphist-hornero-test', true)
 	os.setenv('HORNERO_WL_PASTE_BIN', '/nonexistent-wl-paste-hornero-test', true)
+	os.setenv('HORNERO_NOTIFY_BIN', '/nonexistent-notify-hornero-test', true)
 }
 
 fn cap_dispatch_teardown(saved map[string]string) {
@@ -162,10 +169,14 @@ fn test_record_start_dry_run_needs_no_backend() {
 
 fn test_record_start_confirms_launch() {
 	// The fake backend exits at once, so the pgrep confirmation fails:
-	// no real recording is ever started, and the run reports failure.
+	// no real recording is ever started, notifications stay isolated in
+	// fake-notify, and the run reports failure.
 	saved := cap_dispatch_setup()
 	assert dispatch(['horneroctl', 'capture', 'record', 'start', '--yes']) == 1
 	assert !os.is_file(cap_dtest_base + '/state/hornero/recorder/current_file')
+	notified := os.read_file(cap_dtest_base + '/notify.log') or { '' }
+	assert notified.contains('Recording failed')
+	assert notified.contains('gpu-screen-recorder failed to start')
 	cap_dispatch_teardown(saved)
 }
 
