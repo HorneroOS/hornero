@@ -20,6 +20,7 @@ Commands:
   power         Session power actions (lock, suspend, reboot, shutdown, logout, status)
   lock          Screen lock (now, status)
   hypr          Hyprland controls (animations, layout, monitors, workspace, plugins)
+  displays      Display inspection, drop-in persistence, VRR/HDR & named profiles (status, persist, profile)
   plugin        Community Shell plugin packages (new, install, remove, list, validate, enable, disable, composition, action)
   hardware      Hardware controls (brightness, battery, mic, keyboard, network, bluetooth)
   audio         PipeWire DSP equalizer (eq)
@@ -730,33 +731,42 @@ Examples:
 '
 		}
 		'appearance night-mode' {
-			return 'Usage: horneroctl appearance night-mode <status|toggle|on|off|set|schedule|status-icon|status-text|backends> [options]
+			return 'Usage: horneroctl appearance night-mode <status|toggle|on|off|set|schedule|override|sync|status-icon|status-text|backends> [options]
 
-  status [--dry-run]  Show whether the temperature backend is active (read-only)
-  toggle [--dry-run]  Toggle night mode (needs --yes)
-  on [--dry-run] [--temperature <K>]
+  status [--dry-run]  Show whether the temperature backend is active, solar phase, and override state (read-only)
+  toggle [--dry-run]  Toggle night mode; sets overrideUntilMs when a schedule is active (needs --yes)
+  on [--dry-run] [--temperature <K>] [--scheduled]
                       Force enable night mode (needs --yes)
-  off [--dry-run]     Force disable night mode (needs --yes)
-  set --temperature <K> [--dry-run]
-                      Store the Kelvin temperature (1000-6500);
-                      reapplies immediately while active (needs --yes)
+  off [--dry-run] [--scheduled]
+                      Force disable night mode (needs --yes)
+  set [--temperature <K>] [--day-temp <K>] [--night-temp <K>] [--dry-run]
+                      Store Kelvin temperatures (1000-6500); reapplies immediately (needs --yes)
   schedule [status]   Show the stored schedule (read-only)
   schedule set --from <HH:MM> --to <HH:MM> [--dry-run]
-                      Enforce the window with systemd user timers
-                      and apply it now (needs --yes)
+                      Enforce fixed window with systemd user timers and apply now (needs --yes)
+  schedule solar [--lat <deg> --lon <deg>] [--day-temp <K>] [--night-temp <K>] [--dry-run]
+                      Enable pure-V NOAA solar circadian schedule with zero network calls (needs --yes)
   schedule clear [--dry-run]
                       Remove the schedule and its timers (needs --yes)
+  override [status]   Show manual override state (read-only)
+  override resume [--dry-run]
+                      Clear manual override and re-apply active schedule (needs --yes)
+  sync [--scheduled] [--dry-run]
+                      Evaluate and apply current schedule (honors override when --scheduled) (needs --yes)
   status-icon         Bar icon for the current state (read-only)
   status-text         Bar tooltip for the current state (read-only)
   backends            List available backends (read-only)
 
-Native: process-table detection plus the redshift/gammastep/
-wlsunset/xrandr backends (HORNERO_REDSHIFT_BIN and friends).
+Native: pure-V NOAA solar ephemeris, XDG state night_mode.json, plus
+redshift/gammastep/wlsunset/xrandr backends (HORNERO_REDSHIFT_BIN and friends).
 
 Examples:
-  horneroctl appearance night-mode status
+  horneroctl appearance night-mode status --json
   horneroctl appearance night-mode status --dry-run
   horneroctl appearance night-mode toggle --dry-run
+  horneroctl appearance night-mode schedule solar --lat -34.6037 --lon -58.3816 --dry-run
+  horneroctl appearance night-mode override resume --dry-run
+  horneroctl appearance night-mode sync --scheduled --dry-run
   horneroctl appearance night-mode backends
 '
 		}
@@ -1239,6 +1249,63 @@ Examples:
   horneroctl hypr plugins install --dry-run
   horneroctl hypr plugins install --yes
   horneroctl hypr plugins install --yes --no-update
+'
+		}
+		'displays' {
+			return 'Usage: horneroctl displays <status|persist|profile> [options]
+
+  status              Inspect live Hyprland/Niri outputs (modes, VRR/HDR, transform),
+                      drop-in include state, topology key, and profiles (read-only)
+  persist [--spec-json <json> | --spec-file <path>] [--dry-run] [--yes]
+                      Write compositor-native drop-in (hyprland.lua.d/monitors-user.lua,
+                      hyprland.conf.d/monitors-user.conf, or niri/outputs-user.kdl)
+                      non-destructively without mutating config.kdl
+  profile <subcmd>    Manage topology-matched named profiles in display-profiles.json
+                      (list, show, save, apply, match, delete)
+
+Examples:
+  horneroctl displays status --json
+  horneroctl displays persist --dry-run
+  horneroctl displays profile list --json
+  horneroctl displays profile save desk --name "Desk" --dry-run
+  horneroctl displays profile apply desk --persist --dry-run
+  horneroctl displays profile match --json
+'
+		}
+		'displays persist' {
+			return 'Usage: horneroctl displays persist [--spec-json <json> | --spec-file <path>] [--dry-run] [--yes] [--json]
+
+Render and atomically write the compositor-native monitor drop-in:
+  - Hyprland Lua:  \$XDG_CONFIG_HOME/hypr/hyprland.lua.d/monitors-user.lua
+  - Hyprland Conf: \$XDG_CONFIG_HOME/hypr/hyprland.conf.d/monitors-user.conf
+  - Niri KDL:      \$XDG_CONFIG_HOME/niri/outputs-user.kdl (never mutates config.kdl)
+
+Examples:
+  horneroctl displays persist --dry-run
+  horneroctl displays persist --yes --json
+  horneroctl displays persist --spec-file ./outputs.json --dry-run
+'
+		}
+		'displays profile' {
+			return 'Usage: horneroctl displays profile <list|show|save|apply|match|delete> [options]
+
+  list                List saved display profiles (read-only)
+  show <id>           Show one saved profile JSON (read-only)
+  save <id> [--name <label>] [--spec-json <json> | --spec-file <path>] [--dry-run] [--yes]
+                      Save live outputs (or spec) and topology key (needs --yes)
+  apply <id> [--persist] [--dry-run] [--yes]
+                      Apply profile live via Hyprland/Niri + optional drop-in persist (needs --yes)
+  match               Find profiles matching current connected topologyKey (read-only)
+  delete <id> [--dry-run] [--yes]
+                      Remove a saved profile (needs --yes)
+
+Examples:
+  horneroctl displays profile list --json
+  horneroctl displays profile show desk --json
+  horneroctl displays profile save desk --name "Desk Dual" --dry-run
+  horneroctl displays profile apply desk --persist --dry-run
+  horneroctl displays profile match --json
+  horneroctl displays profile delete desk --dry-run
 '
 		}
 		'lock' {
@@ -2431,7 +2498,7 @@ Examples:
 pub fn bash_completion() string {
 	return '# horneroctl bash completion
 _horneroctl_completions() {
-  local cur cmds="version doctor shell appearance config package update backup power lock hypr plugin hardware audio bluetooth completion welcome mode wallpaper capture apps store system assistant studio gaming recovery agent github profile playground presenter help"
+  local cur cmds="version doctor shell appearance config package update backup power lock hypr displays plugin hardware audio bluetooth completion welcome mode wallpaper capture apps store system assistant studio gaming recovery agent github profile playground presenter help"
   cur="\${COMP_WORDS[COMP_CWORD]}"
   if [ \$COMP_CWORD -eq 1 ]; then
     COMPREPLY=(\$(compgen -W "\$cmds" -- "\$cur"))
@@ -2445,7 +2512,7 @@ pub fn zsh_completion() string {
 	return '#compdef horneroctl
 _horneroctl() {
   local -a cmds
-	cmds=(version doctor shell appearance config package update backup power lock hypr plugin hardware audio bluetooth completion welcome mode wallpaper capture apps store system assistant studio gaming recovery agent github profile playground presenter help)
+	cmds=(version doctor shell appearance config package update backup power lock hypr displays plugin hardware audio bluetooth completion welcome mode wallpaper capture apps store system assistant studio gaming recovery agent github profile playground presenter help)
   _describe "command" cmds
 }
 _horneroctl
@@ -2465,6 +2532,7 @@ complete -c horneroctl -f -n __fish_use_subcommand -a backup -d "Backups"
 complete -c horneroctl -f -n __fish_use_subcommand -a power -d "Power actions"
 complete -c horneroctl -f -n __fish_use_subcommand -a lock -d "Screen lock"
 complete -c horneroctl -f -n __fish_use_subcommand -a hypr -d "Hyprland controls"
+complete -c horneroctl -f -n __fish_use_subcommand -a displays -d "Display persistence and profiles"
 complete -c horneroctl -f -n __fish_use_subcommand -a hardware -d "Hardware controls"
 complete -c horneroctl -f -n __fish_use_subcommand -a audio -d "PipeWire DSP equalizer"
 complete -c horneroctl -f -n __fish_use_subcommand -a completion -d "Completions"
