@@ -22,9 +22,10 @@ fn capture_test_restore_env(saved map[string]string) {
 
 const capture_test_keys = ['HORNERO_SSS_BIN', 'HORNERO_GPU_SCREEN_RECORDER_BIN',
 	'HORNERO_RECORDER_MATCH', 'HORNERO_COPYQ_BIN', 'HORNERO_CLIPHIST_BIN', 'HORNERO_WL_PASTE_BIN',
-	'XDG_SESSION_TYPE', 'XDG_PICTURES_DIR', 'XDG_VIDEOS_DIR', 'CAELESTIA_RECORDINGS_DIR',
-	'XDG_STATE_HOME', 'HORNERO_CAPTURE_TIMEOUT_SEC', 'NIRI_SOCKET', 'HORNERO_NIRI_BIN',
-	'HORNERO_NIRI_TEST_ARGS', 'HORNERO_PGREP_BIN', 'HORNEROS_TEST_CAPTURE', 'PATH']
+	'HORNERO_NOTIFY_BIN', 'HORNERO_NOTIFY_TEST_LOG', 'XDG_SESSION_TYPE', 'XDG_PICTURES_DIR',
+	'XDG_VIDEOS_DIR', 'CAELESTIA_RECORDINGS_DIR', 'XDG_STATE_HOME', 'HORNERO_CAPTURE_TIMEOUT_SEC',
+	'NIRI_SOCKET', 'HORNERO_NIRI_BIN', 'HORNERO_NIRI_TEST_ARGS', 'HORNERO_PGREP_BIN',
+	'HORNEROS_TEST_CAPTURE', 'PATH']
 
 fn capture_test_break_backends() {
 	os.setenv('HORNERO_SSS_BIN', '/nonexistent-sss-hornero-test', true)
@@ -34,11 +35,14 @@ fn capture_test_break_backends() {
 	os.setenv('HORNERO_COPYQ_BIN', '/nonexistent-copyq-hornero-test', true)
 	os.setenv('HORNERO_CLIPHIST_BIN', '/nonexistent-cliphist-hornero-test', true)
 	os.setenv('HORNERO_WL_PASTE_BIN', '/nonexistent-wl-paste-hornero-test', true)
+	os.setenv('HORNERO_NOTIFY_BIN', '/nonexistent-notify-hornero-test', true)
 }
 
 fn capture_test_isolate_paths() {
 	// The Niri branch is opt-in per test; never inherit a live desktop's socket.
 	os.unsetenv('NIRI_SOCKET')
+	// Never emit desktop notifications onto the host session during tests.
+	os.setenv('HORNERO_NOTIFY_BIN', '/nonexistent-notify-hornero-test', true)
 	base := '/tmp/hx-capture-test'
 	os.mkdir_all(base + '/pictures') or { assert false }
 	os.mkdir_all(base + '/videos') or { assert false }
@@ -486,5 +490,47 @@ fn test_clipboard_copyq_missing_fails() {
 	})
 	assert !r.ok
 	assert r.message.contains('HORNERO_COPYQ_BIN')
+	capture_test_restore_env(saved)
+}
+
+fn test_capture_notify_honors_hornero_notify_bin() {
+	saved := capture_test_save_env(capture_test_keys)
+	capture_test_isolate_paths()
+	log_file := '/tmp/hx-capture-test/notify-capture.log'
+	os.rm(log_file) or {}
+	fake_notify := capture_test_write_fake_sss('notify-log', '#!/bin/sh\nprintf "%s\\n" "\$@" > "\$HORNERO_NOTIFY_TEST_LOG"\nexit 0\n')
+	os.setenv('HORNERO_NOTIFY_BIN', fake_notify, true)
+	os.setenv('HORNERO_NOTIFY_TEST_LOG', log_file, true)
+	capture_notify('dialog-error', 'Recording failed', 'isolated test notification')
+	got := os.read_file(log_file) or { '' }
+	assert got.contains('-i\ndialog-error\n')
+	assert got.contains('-a\nhorneroctl capture recorder\n')
+	assert got.contains('Recording failed\nisolated test notification\n')
+	os.rm(log_file) or {}
+	capture_test_restore_env(saved)
+}
+
+fn test_record_start_surfaces_stderr_detail_and_notifies_override() {
+	saved := capture_test_save_env(capture_test_keys)
+	capture_test_break_backends()
+	capture_test_isolate_paths()
+	notify_log := '/tmp/hx-capture-test/notify-gsr-err.log'
+	os.rm(notify_log) or {}
+	os.rm('/tmp/hx-capture-test/state/hornero/recorder/recorder.log') or {}
+	fake_notify := capture_test_write_fake_sss('notify-gsr-err', '#!/bin/sh\nprintf "%s\\n" "\$@" > "\$HORNERO_NOTIFY_TEST_LOG"\nexit 0\n')
+	fake_gsr := capture_test_write_fake_sss('gsr-fail', '#!/bin/sh\nif [ "\$1" = "--list-monitors" ]; then echo "HDMI-A-1|1920x1080"; exit 0; fi\necho "gsr info: starting" >&2\necho "gsr error: nvenc init failed" >&2\nexit 1\n')
+	os.setenv('HORNERO_NOTIFY_BIN', fake_notify, true)
+	os.setenv('HORNERO_NOTIFY_TEST_LOG', notify_log, true)
+	os.setenv('HORNERO_GPU_SCREEN_RECORDER_BIN', fake_gsr, true)
+	r := record_start_report(RecordStartOptions{
+		yes: true
+	})
+	assert !r.ok
+	assert r.message.contains('gsr error: nvenc init failed')
+	assert r.message.contains('recorder.log')
+	notified := os.read_file(notify_log) or { '' }
+	assert notified.contains('Recording failed')
+	assert notified.contains('gsr error: nvenc init failed')
+	os.rm(notify_log) or {}
 	capture_test_restore_env(saved)
 }

@@ -164,6 +164,37 @@ fn recorder_paused_file() string {
 	return os.join_path(recorder_state_dir(), 'paused')
 }
 
+fn recorder_log_file() string {
+	return os.join_path(recorder_state_dir(), 'recorder.log')
+}
+
+// recorder_failure_detail extracts the most useful single-line failure reason
+// from the detached recorder log (preferring explicit error/failure lines),
+// capped so CLI output and desktop notifications stay concise.
+fn recorder_failure_detail(log_path string) string {
+	raw := os.read_file(log_path) or { return '' }
+	mut last_nonempty := ''
+	mut last_err := ''
+	for line in raw.split_into_lines() {
+		trimmed := line.trim_space()
+		if trimmed.len == 0 {
+			continue
+		}
+		last_nonempty = trimmed
+		lower := trimmed.to_lower()
+		if lower.contains('error') || lower.contains('fail') || lower.contains('unable')
+			|| lower.contains('cannot') || lower.contains('denied')
+			|| lower.contains('unsupported') {
+			last_err = trimmed
+		}
+	}
+	chosen := if last_err.len > 0 { last_err } else { last_nonempty }
+	if chosen.len > 160 {
+		return chosen[..157] + '...'
+	}
+	return chosen
+}
+
 fn screenshot_dir() string {
 	mut dir := os.getenv('XDG_PICTURES_DIR')
 	if dir.len == 0 {
@@ -218,11 +249,11 @@ fn recorder_primary_monitor(gsr string, have_bin bool) string {
 }
 
 fn capture_notify(icon string, title string, body string) {
-	bin := find_on_path('notify-send')
-	if bin.len == 0 {
+	bin := resolve_notify_bin()
+	if bin.len == 0 || !capture_backend_present(bin) {
 		return
 	}
-	os.execute('${command_line(bin, ['-i', icon, '-a', 'horneroctl capture recorder', title, body])} 2>/dev/null || true')
+	strict_exec(bin, ['-i', icon, '-a', 'horneroctl capture recorder', title, body], false)
 }
 
 // screenshot_timeout_sec bounds the sss backend run (default 30s).
@@ -410,7 +441,8 @@ pub fn record_start_report(opts RecordStartOptions) CommandResult {
 	os.mkdir_all(recorder_state_dir()) or {}
 	os.mkdir_all(recorder_output_dir()) or {}
 	line := command_line(gsr, args)
-	os.execute('${line} >/dev/null 2>&1 &')
+	log_file := recorder_log_file()
+	os.execute('${line} >${wallpaper_shell_quote(log_file)} 2>&1 &')
 	os.write_file(recorder_current_file(), file) or {}
 	time.sleep(1 * time.second)
 	if recorder_running() {
@@ -421,6 +453,11 @@ pub fn record_start_report(opts RecordStartOptions) CommandResult {
 		})
 	}
 	os.rm(recorder_current_file()) or {}
+	detail := recorder_failure_detail(log_file)
+	if detail.len > 0 {
+		capture_notify('dialog-error', 'Recording failed', 'gpu-screen-recorder failed to start: ${detail}')
+		return fail_result('capture record start', 'gpu-screen-recorder failed to start: ${detail} (log: ${log_file}).')
+	}
 	capture_notify('dialog-error', 'Recording failed', 'gpu-screen-recorder failed to start')
 	return fail_result('capture record start', 'gpu-screen-recorder failed to start (no process after launch).')
 }
