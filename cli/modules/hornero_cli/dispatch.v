@@ -2646,12 +2646,35 @@ fn run_wallpaper(args []string, mode hornero_core.RenderMode) int {
 	opts := parse_wallpaper_cmd(args) or {
 		return render_error(hornero_core.err_usage('wallpaper.usage', err.msg()), mode)
 	}
-	return render(hornero_core.wallpaper_report(hornero_core.WallpaperOptions{
-		action:  opts.action
-		path:    opts.path
-		dry_run: opts.dry_run
-		yes:     opts.yes
-	}), mode)
+	match opts.action {
+		'discover' {
+			return render(hornero_core.wallpaper_discover_report(hornero_core.WallpaperDiscoverOptions{
+				query:     opts.query
+				source:    opts.source
+				limit:     opts.limit
+				min_width: opts.min_width
+				color:     opts.color
+				dry_run:   opts.dry_run
+			}), mode)
+		}
+		'download' {
+			return render(hornero_core.wallpaper_download_report(hornero_core.WallpaperDownloadOptions{
+				url:     opts.path
+				name:    opts.name
+				dest:    opts.dest
+				dry_run: opts.dry_run
+				yes:     opts.yes
+			}), mode)
+		}
+		else {
+			return render(hornero_core.wallpaper_report(hornero_core.WallpaperOptions{
+				action:  opts.action
+				path:    opts.path
+				dry_run: opts.dry_run
+				yes:     opts.yes
+			}), mode)
+		}
+	}
 }
 
 fn run_capture(args []string, mode hornero_core.RenderMode) int {

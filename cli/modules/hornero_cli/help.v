@@ -25,7 +25,7 @@ Commands:
   bluetooth     Bluetooth diagnostics (doctor, status, devices, power, restart)
   welcome       First-login onboarding state (status, set-show-on-login, mark-seen, open, reset)
   mode          Experience modes via the running shell (list, get, set, reset, status)
-  wallpaper     Wallpaper image (set, current)
+  wallpaper     Wallpaper image and optional discovery (set, current, discover, download)
   capture       Screenshot, recording, clipboard (screenshot, record, clipboard, status)
   apps          Everyday apps (files, terminal-file, git-status, audit, launch, toggle, switcher, performance)
   store         Verified Application Store (search, list, show, categories, collections, profiles, install, remove, update, policy, manifest, queue, doctor)
@@ -1246,14 +1246,17 @@ Examples:
 '
 		}
 		'wallpaper' {
-			return 'Usage: horneroctl wallpaper <set|current> [options]
+			return 'Usage: horneroctl wallpaper <set|current|discover|download> [options]
 
   set <path> [--dry-run]    Set the wallpaper image (needs --yes)
   current [path]            Print the current wallpaper path (read-only)
+  discover <query> [opts]   Search optional public wallpaper APIs (wikimedia|wallhaven)
+  download <url> [opts]     Download an allowlisted HTTPS wallpaper image (needs --yes)
 
-Both use the canonical Hornero wallpaper pointer, which the shell
-watches. `set` replaces it atomically and refreshes the lock
-backdrop; it never changes a colour (themes own all colours).
+Local `set` and `current` are 100% offline and use the canonical Hornero
+wallpaper pointer, which the shell watches. `set` replaces it atomically
+and refreshes the lock backdrop; it never changes a colour (themes own all
+colours). `discover` and `download` only contact the network when invoked.
 
 Mutations need --yes; --dry-run only previews.
 
@@ -1262,6 +1265,47 @@ Examples:
   horneroctl wallpaper current --json
   horneroctl wallpaper set ~/wall.jpg --dry-run
   horneroctl wallpaper set ~/wall.jpg --yes
+  horneroctl wallpaper discover "mountain landscape" --json
+  horneroctl wallpaper discover "minimal dark" --source wallhaven --min-width 1920 --json
+  horneroctl wallpaper download https://w.wallhaven.cc/full/8o/wallhaven-8o29wy.jpg --dry-run
+'
+		}
+		'wallpaper discover' {
+			return 'Usage: horneroctl wallpaper discover <query> [--source wikimedia|wallhaven] [--limit N] [--min-width W] [--color HEX] [--dry-run] [--json]
+
+Optional, privacy-respecting, zero-API-key wallpaper search. Local wallpaper
+commands (`set`, `current`) never touch the network; `discover` only runs
+when explicitly invoked.
+
+  --source <src>    wikimedia (default) or wallhaven (SFW purity=100 enforced)
+  --limit <N>       Maximum results to return (1..50, default 20)
+  --min-width <W>   Minimum image width in pixels
+  --color <HEX>     Optional 6-digit hex colour filter (e.g. ff5500, wallhaven)
+  --dry-run         Preview the API query URL without touching the network
+
+Examples:
+  horneroctl wallpaper discover "andes mountains" --json
+  horneroctl wallpaper discover "forest mist" --source wikimedia --limit 10 --min-width 1920 --json
+  horneroctl wallpaper discover "abstract" --source wallhaven --color 1e1e2e --json
+  horneroctl wallpaper discover "night sky" --dry-run
+'
+		}
+		'wallpaper download' {
+			return 'Usage: horneroctl wallpaper download <url> [--name <slug>] [--dest <dir>] [--dry-run|--yes] [--json]
+
+Download a discovered wallpaper over HTTPS into ~/.local/share/hornero/wallpapers/discovered/
+(or --dest). Enforces strict HTTPS-only URLs, an allowed-host allowlist
+(upload.wikimedia.org, w.wallhaven.cc, th.wallhaven.cc), a 25 MiB size cap,
+and PNG/JPEG/WebP magic-byte verification.
+
+  --name <slug>     Optional safe filename slug (no path separators or ..)
+  --dest <dir>      Destination directory (defaults to ~/.local/share/hornero/wallpapers/discovered)
+  --dry-run         Validate URL/paths and preview without downloading
+  --yes             Confirm writing the downloaded file to disk
+
+Examples:
+  horneroctl wallpaper download https://w.wallhaven.cc/full/8o/wallhaven-8o29wy.jpg --dry-run
+  horneroctl wallpaper download https://w.wallhaven.cc/full/8o/wallhaven-8o29wy.jpg --name mountain --yes --json
 '
 		}
 		'hardware' {
