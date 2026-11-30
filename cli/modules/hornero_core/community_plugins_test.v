@@ -1255,3 +1255,410 @@ fn test_signing_key_id_is_printed_like_minisign() {
 	}
 	assert community_plugin_signing_key_id(root) == '0807060504030201'
 }
+
+fn community_plugins_test_full_env(root string) map[string]string {
+	keys := ['XDG_DATA_HOME', 'XDG_STATE_HOME', 'XDG_CACHE_HOME', 'XDG_DATA_DIRS',
+		'HORNERO_SYSTEM_PLUGINS_DIR', 'HORNERO_PLUGINS_CATALOG_PUBKEY', 'HORNERO_PLUGINS_CATALOG_URL',
+		'HORNERO_PLUGINS_OFFLINE', 'HORNERO_PLUGIN_VALIDATOR', 'HORNERO_GIT_BIN',
+		'HORNERO_ASSISTANT_POLICY_FILE', 'PATH']
+	mut saved := map[string]string{}
+	for k in keys {
+		saved[k] = os.getenv(k)
+		if k != 'PATH' {
+			os.unsetenv(k)
+		}
+	}
+	os.setenv('XDG_DATA_HOME', '${root}/data', true)
+	os.setenv('XDG_STATE_HOME', '${root}/state', true)
+	os.setenv('XDG_CACHE_HOME', '${root}/cache', true)
+	os.setenv('XDG_DATA_DIRS', '${root}/sys/share', true)
+	os.setenv('HORNERO_ASSISTANT_POLICY_FILE', '${root}/no-policy.json', true)
+	return saved
+}
+
+fn community_plugins_test_write_v3_plugin(dir string, id string, name string, version string, caps_json string) string {
+	os.mkdir_all(dir) or { panic(err) }
+	manifest := '{"schemaVersion":3,"id":"${id}","name":"${name}","version":"${version}","description":"Test plugin","author":"HorneroOS","license":"MIT","entrypoint":"Main.qml","files":["Main.qml"],"capabilities":${caps_json}}'
+	os.write_file(os.join_path(dir, 'manifest.json'), manifest) or { panic(err) }
+	os.write_file(os.join_path(dir, 'Main.qml'), 'import QtQuick\nItem {}\n') or { panic(err) }
+	return community_plugin_payload_hash(dir)
+}
+
+fn community_plugins_test_sign_catalog(root string, cat_path string, payload string) {
+	pub_key, priv_key := ed25519.generate_key() or { panic(err) }
+	key_id := [u8(1), 2, 3, 4, 5, 6, 7, 8]
+	mut pub_raw := [u8(`E`), `d`]
+	pub_raw << key_id
+	pub_raw << pub_key
+	pub_path := '${root}/etc/hornero/plugins-catalog.pub'
+	os.mkdir_all(os.dir(pub_path)) or { panic(err) }
+	os.write_file(pub_path, 'untrusted comment: test pub\n${base64.encode(pub_raw)}\n') or {
+		panic(err)
+	}
+	sig_bytes := ed25519.sign(priv_key, payload.bytes()) or { panic(err) }
+	mut sig_raw := [u8(`E`), `d`]
+	sig_raw << key_id
+	sig_raw << sig_bytes
+	os.write_file('${cat_path}.minisig', 'untrusted comment: sig\n${base64.encode(sig_raw)}\ntrusted comment: test\n${base64.encode(sig_bytes)}\n') or {
+		panic(err)
+	}
+	os.setenv('HORNERO_PLUGINS_CATALOG_PUBKEY', pub_path, true)
+	if find_on_path('minisign').len > 0 {
+		bin_dir := '${root}/test-bin'
+		os.mkdir_all(bin_dir) or { panic(err) }
+		for tool in ['timeout', 'git', 'env', 'sh'] {
+			found := find_on_path(tool)
+			if found.len > 0 && !os.exists('${bin_dir}/${tool}') {
+				os.symlink(found, '${bin_dir}/${tool}') or {}
+			}
+		}
+		os.setenv('PATH', bin_dir, true)
+	}
+}
+
+fn test_h2_missing_capability_baseline_fails_closed_and_enable_does_not_short_circuit() {
+	root := community_plugins_test_new_root('h2-baseline-fail-closed')
+	saved := community_plugins_test_full_env(root)
+	defer {
+		community_plugins_test_restore(saved)
+		os.rmdir_all(root) or {}
+	}
+	validator := '${root}/validator.sh'
+	community_plugins_test_write_executable(validator, '#!/bin/sh\nexit 0\n')
+	os.setenv('HORNERO_PLUGIN_VALIDATOR', validator, true)
+
+	sys_plugins := '${root}/sys/share/hornero/plugins'
+	h := community_plugins_test_write_v3_plugin('${sys_plugins}/store/plug-h2', 'plug-h2',
+		'Plug H2', '1.0.0', '{"processCommands":["date"],"networkHosts":[],"actions":["system_info"],"settings":{}}')
+	cat_json := '{"schemaVersion":1,"generatedFrom":"${'a'.repeat(40)}","plugins":[{"id":"plug-h2","name":"Plug H2","version":"1.0.0","trust":"official","path":"plugins/plug-h2","sha256":"${h}","capabilities":{"processCommands":["date"],"networkHosts":[],"actions":["system_info"],"settings":{}}}]}'
+	cat_path := '${sys_plugins}/catalog.json'
+	os.write_file(cat_path, cat_json) or { panic(err) }
+	community_plugins_test_sign_catalog(root, cat_path, cat_json)
+
+	// Legacy/corrupt enabled system receipt lacking authorized_capabilities and catalog_capabilities.
+	receipts := '${root}/state/hornero/plugins/receipts'
+	os.mkdir_all(receipts) or { panic(err) }
+	os.write_file('${receipts}/plug-h2.json', '{"schema_version":2,"id":"plug-h2","name":"Plug H2","version":"1.0.0","source":"system-bundle://hornero-plugins","revision":"${'a'.repeat(40)}","installed_at":"1","enabled":true,"user_decision":"enabled","install_scope":"system","authorized_sha256":"${h}","catalog_sha256":"${h}"}') or {
+		panic(err)
+	}
+
+	listed := community_plugin_list_report()
+	assert listed.ok, listed.message
+	rows := json2.decode[[]json2.Any](listed.data['plugins']) or { panic(err) }
+	assert rows.len == 1
+	m := rows[0].as_map()
+	assert m['reauth_required']! as bool
+	assert !(m['authorized']! as bool)
+	assert !(m['enabled']! as bool)
+
+	// Action broker must also fail closed when capability baseline is missing.
+	if _ := plugin_broker_subject('plug-h2') {
+		assert false, 'broker must fail closed when capability baseline is missing'
+	}
+
+	// `plugin enable --yes` must NOT short-circuit even though authorized_sha256 == payload_sha256.
+	re_enabled := community_plugin_enable_report(CommunityPluginOptions{
+		value: 'plug-h2'
+		yes:   true
+	})
+	assert re_enabled.ok, re_enabled.message
+	assert !re_enabled.message.contains('already enabled'), re_enabled.message
+
+	receipt_raw := os.read_file('${receipts}/plug-h2.json') or { panic(err) }
+	assert receipt_raw.contains('"authorized_capabilities"'), receipt_raw
+
+	listed_after := community_plugin_list_report()
+	assert listed_after.ok
+	rows_after := json2.decode[[]json2.Any](listed_after.data['plugins']) or { panic(err) }
+	m_after := rows_after[0].as_map()
+	assert !(m_after['reauth_required']! as bool)
+	assert m_after['authorized']! as bool
+	assert m_after['enabled']! as bool
+
+	// Subsequent enable DOES short-circuit once baseline is persisted.
+	idempotent := community_plugin_enable_report(CommunityPluginOptions{
+		value: 'plug-h2'
+		yes:   true
+	})
+	assert idempotent.ok && idempotent.message.contains('already enabled'), idempotent.message
+}
+
+fn test_h2_initial_enable_and_trust_persist_empty_capabilities_and_v2_user_baseline_guard() {
+	root := community_plugins_test_new_root('h2-persist-empty-caps')
+	saved := community_plugins_test_full_env(root)
+	defer {
+		community_plugins_test_restore(saved)
+		os.rmdir_all(root) or {}
+	}
+	validator := '${root}/validator.sh'
+	community_plugins_test_write_executable(validator, '#!/bin/sh\nexit 0\n')
+	os.setenv('HORNERO_PLUGIN_VALIDATOR', validator, true)
+
+	// 1. System plugin with empty capabilities ({}) -> initial enable persists authorized_capabilities: {}.
+	sys_plugins := '${root}/sys/share/hornero/plugins'
+	hs := community_plugins_test_write_v3_plugin('${sys_plugins}/store/sys-empty', 'sys-empty',
+		'Sys Empty', '1.0.0', '{}')
+	cat_json := '{"schemaVersion":1,"generatedFrom":"${'a'.repeat(40)}","plugins":[{"id":"sys-empty","name":"Sys Empty","version":"1.0.0","trust":"official","path":"plugins/sys-empty","sha256":"${hs}","capabilities":{}}]}'
+	cat_path := '${sys_plugins}/catalog.json'
+	os.write_file(cat_path, cat_json) or { panic(err) }
+	community_plugins_test_sign_catalog(root, cat_path, cat_json)
+
+	en_sys := community_plugin_enable_report(CommunityPluginOptions{ value: 'sys-empty', yes: true })
+	assert en_sys.ok, en_sys.message
+	receipts := '${root}/state/hornero/plugins/receipts'
+	sys_receipt_raw := os.read_file('${receipts}/sys-empty.json') or { panic(err) }
+	assert sys_receipt_raw.contains('"authorized_capabilities":{}'), sys_receipt_raw
+
+	// Adding a privileged capability (e.g., providers) must now trigger reauth_required.
+	hs2 := community_plugins_test_write_v3_plugin('${sys_plugins}/store/sys-empty', 'sys-empty',
+		'Sys Empty', '1.1.0', '{"providers":["custom-provider"]}')
+	cat_json2 := '{"schemaVersion":1,"generatedFrom":"${'b'.repeat(40)}","plugins":[{"id":"sys-empty","name":"Sys Empty","version":"1.1.0","trust":"official","path":"plugins/sys-empty","sha256":"${hs2}","capabilities":{"providers":["custom-provider"]}}]}'
+	os.write_file(cat_path, cat_json2) or { panic(err) }
+	community_plugins_test_sign_catalog(root, cat_path, cat_json2)
+
+	listed := community_plugin_list_report()
+	rows := json2.decode[[]json2.Any](listed.data['plugins']) or { panic(err) }
+	assert rows[0].as_map()['reauth_required']! as bool
+	assert !(rows[0].as_map()['enabled']! as bool)
+
+	// 2. User plugin with empty capabilities -> trust and enable persist authorized_capabilities: {}.
+	user_src := '${root}/src-empty'
+	community_plugins_test_write_v3_plugin(user_src, 'user-empty', 'User Empty', '1.0.0', '{}')
+	assert community_plugin_install_local_report(CommunityPluginOptions{ value: user_src, yes: true }).ok
+	assert community_plugin_trust_report(CommunityPluginOptions{ value: 'user-empty', yes: true }).ok
+	user_receipt_after_trust := os.read_file('${receipts}/user-empty.json') or { panic(err) }
+	assert user_receipt_after_trust.contains('"authorized_capabilities":{}'), user_receipt_after_trust
+	assert community_plugin_enable_report(CommunityPluginOptions{ value: 'user-empty', yes: true }).ok
+	user_receipt_after_enable := os.read_file('${receipts}/user-empty.json') or { panic(err) }
+	assert user_receipt_after_enable.contains('"authorized_capabilities":{}'), user_receipt_after_enable
+
+	// 3. v2 user receipt missing capability baseline fails closed on privileged capabilities.
+	v2_payload := '${root}/data/hornero/plugins/v2-missing-caps'
+	v2_hash := community_plugins_test_write_v3_plugin(v2_payload, 'v2-missing-caps', 'V2 Missing Caps',
+		'1.0.0', '{"networkHosts":["api.example.invalid"]}')
+	os.write_file('${receipts}/v2-missing-caps.json', '{"schema_version":2,"id":"v2-missing-caps","name":"V2 Missing Caps","version":"1.0.0","source":"https://example.invalid/v2.git","revision":"${'a'.repeat(40)}","installed_at":"1","enabled":true,"trusted_hash":"${v2_hash}","user_decision":"enabled","install_scope":"user","authorized_sha256":"${v2_hash}"}') or {
+		panic(err)
+	}
+	listed_v2 := community_plugin_list_report()
+	rows_v2 := json2.decode[[]json2.Any](listed_v2.data['plugins']) or { panic(err) }
+	mut found_v2 := false
+	for row in rows_v2 {
+		rm := row.as_map()
+		if rm['id']!.str() == 'v2-missing-caps' {
+			found_v2 = true
+			assert rm['reauth_required']! as bool
+			assert !(rm['authorized']! as bool)
+			assert !(rm['enabled']! as bool)
+		}
+	}
+	assert found_v2
+}
+
+fn test_h3_user_empty_authorized_sha_fails_closed_and_update_available_computed() {
+	root := community_plugins_test_new_root('h3-auth-and-updates')
+	saved := community_plugins_test_full_env(root)
+	defer {
+		community_plugins_test_restore(saved)
+		os.rmdir_all(root) or {}
+	}
+	validator := '${root}/validator.sh'
+	community_plugins_test_write_executable(validator, '#!/bin/sh\nexit 0\n')
+	os.setenv('HORNERO_PLUGIN_VALIDATOR', validator, true)
+
+	// 1. User-scoped v1 signed plugin with empty authorized_sha256 / trusted_hash must fail closed.
+	pub_key, priv_key := ed25519.generate_key() or { panic(err) }
+	key_id := [u8(1), 2, 3, 4, 5, 6, 7, 8]
+	mut pub_raw := [u8(`E`), `d`]
+	pub_raw << key_id
+	pub_raw << pub_key
+	pub_str := base64.encode(pub_raw)
+
+	signed_dir := '${root}/data/hornero/plugins/user-signed-no-sha'
+	os.mkdir_all(signed_dir) or { panic(err) }
+	os.write_file('${signed_dir}/Main.qml', 'import QtQuick\nItem {}\n') or { panic(err) }
+	files_hash := plugin_files_sha256(signed_dir, {
+		'files': json2.Any([json2.Any('Main.qml')])
+	})
+	sig_bytes := priv_key.sign(files_hash.bytes()) or { panic(err) }
+	mut sig_raw := [u8(`E`), `d`]
+	sig_raw << key_id
+	sig_raw << sig_bytes
+	sig_str := base64.encode(sig_raw)
+	os.write_file('${signed_dir}/manifest.json', '{"schemaVersion":1,"id":"user-signed-no-sha","name":"Signed No Sha","version":"1.0.0","files":["Main.qml"],"signing":{"publicKey":"${pub_str}","signature":"${sig_str}"}}') or {
+		panic(err)
+	}
+	receipts := '${root}/state/hornero/plugins/receipts'
+	os.mkdir_all(receipts) or { panic(err) }
+	os.write_file('${receipts}/user-signed-no-sha.json', '{"schema_version":1,"id":"user-signed-no-sha","name":"Signed No Sha","version":"1.0.0","source":"https://example.invalid/signed.git","revision":"${'a'.repeat(40)}","installed_at":"1","enabled":true}') or {
+		panic(err)
+	}
+
+	// 2. User official catalog plugin + system plugins for update_available check.
+	user_cat_dir := '${root}/data/hornero/plugins/user-cat'
+	h_user_cat := community_plugins_test_write_v3_plugin(user_cat_dir, 'user-cat', 'User Cat',
+		'1.0.0', '{}')
+	os.write_file('${receipts}/user-cat.json', '{"schema_version":2,"id":"user-cat","name":"User Cat","version":"1.0.0","source":"${plugin_catalog_source}","revision":"${'a'.repeat(40)}","installed_at":"1","enabled":false,"user_decision":"unset","install_scope":"user","catalog_sha256":"${h_user_cat}"}') or {
+		panic(err)
+	}
+
+	sys_plugins := '${root}/sys/share/hornero/plugins'
+	h_sys_upd := community_plugins_test_write_v3_plugin('${sys_plugins}/store/sys-upd', 'sys-upd',
+		'Sys Upd', '1.0.0', '{}')
+	h_sys_cur := community_plugins_test_write_v3_plugin('${sys_plugins}/store/sys-cur', 'sys-cur',
+		'Sys Cur', '1.0.0', '{}')
+	h_sys_rem := community_plugins_test_write_v3_plugin('${sys_plugins}/store/sys-rem', 'sys-rem',
+		'Sys Rem', '1.0.0', '{}')
+	bundled_cat := '{"schemaVersion":1,"generatedFrom":"${'a'.repeat(40)}","plugins":[{"id":"sys-upd","name":"Sys Upd","version":"1.0.0","trust":"official","path":"plugins/sys-upd","sha256":"${h_sys_upd}"},{"id":"sys-cur","name":"Sys Cur","version":"1.0.0","trust":"official","path":"plugins/sys-cur","sha256":"${h_sys_cur}"},{"id":"sys-rem","name":"Sys Rem","version":"1.0.0","trust":"official","path":"plugins/sys-rem","sha256":"${h_sys_rem}"}]}'
+	os.write_file('${sys_plugins}/catalog.json', bundled_cat) or { panic(err) }
+	community_plugins_test_sign_catalog(root, '${sys_plugins}/catalog.json', bundled_cat)
+	assert community_plugin_remove_report(CommunityPluginOptions{ value: 'sys-rem', yes: true }).ok
+
+	// Cached catalog advertises newer versions for user-cat, sys-upd, and sys-rem, while sys-cur stays current.
+	cache_dir := '${root}/cache/hornero/plugins'
+	os.mkdir_all(cache_dir) or { panic(err) }
+	os.write_file('${cache_dir}/catalog.json', '{"schemaVersion":1,"plugins":[{"id":"user-cat","name":"User Cat","version":"1.1.0","sha256":"${'f'.repeat(64)}"},{"id":"sys-upd","name":"Sys Upd","version":"1.2.0","sha256":"${'e'.repeat(64)}"},{"id":"sys-cur","name":"Sys Cur","version":"1.0.0","sha256":"${h_sys_cur}"},{"id":"sys-rem","name":"Sys Rem","version":"2.0.0","sha256":"${'d'.repeat(64)}"}]}') or {
+		panic(err)
+	}
+
+	listed := community_plugin_list_report()
+	assert listed.ok, listed.message
+	rows := json2.decode[[]json2.Any](listed.data['plugins']) or { panic(err) }
+	mut seen := map[string]bool{}
+	for row in rows {
+		m := row.as_map()
+		id := m['id']!.str()
+		seen[id] = true
+		match id {
+			'user-signed-no-sha' {
+				assert m['trust']!.str() == 'signed'
+				assert !(m['authorized']! as bool)
+				assert !(m['enabled']! as bool)
+			}
+			'user-cat' {
+				assert m['update_available']! as bool
+			}
+			'sys-upd' {
+				assert m['update_available']! as bool
+			}
+			'sys-cur' {
+				assert !(m['update_available']! as bool)
+			}
+			'sys-rem' {
+				assert m['user_decision']!.str() == 'removed'
+				assert !(m['update_available']! as bool)
+			}
+			else {}
+		}
+	}
+	assert seen['user-signed-no-sha'] && seen['user-cat'] && seen['sys-upd'] && seen['sys-cur']
+		&& seen['sys-rem']
+}
+
+fn test_h4_unsigned_bundled_catalog_rejected_and_catalog_row_local_parity() {
+	root := community_plugins_test_new_root('h4-catalog-hardening')
+	saved := community_plugins_test_full_env(root)
+	defer {
+		community_plugins_test_restore(saved)
+		os.rmdir_all(root) or {}
+	}
+	validator := '${root}/validator.sh'
+	community_plugins_test_write_executable(validator, '#!/bin/sh\nexit 0\n')
+	os.setenv('HORNERO_PLUGIN_VALIDATOR', validator, true)
+
+	sys_plugins := '${root}/sys/share/hornero/plugins'
+	h_rem := community_plugins_test_write_v3_plugin('${sys_plugins}/store/cat-rem', 'cat-rem',
+		'Cat Rem', '1.0.0', '{}')
+	h_reauth := community_plugins_test_write_v3_plugin('${sys_plugins}/store/cat-reauth', 'cat-reauth',
+		'Cat Reauth', '1.0.0', '{"processCommands":["date"]}')
+	h_unset := community_plugins_test_write_v3_plugin('${sys_plugins}/store/cat-unset', 'cat-unset',
+		'Cat Unset', '1.0.0', '{}')
+
+	unsigned_cat := '{"schemaVersion":1,"generatedFrom":"${'a'.repeat(40)}","plugins":[{"id":"cat-rem","name":"Cat Rem","version":"1.0.0","trust":"official","path":"plugins/cat-rem","sha256":"${h_rem}"},{"id":"cat-reauth","name":"Cat Reauth","version":"1.0.0","trust":"official","path":"plugins/cat-reauth","sha256":"${h_reauth}","capabilities":{"processCommands":["date"]}},{"id":"cat-unset","name":"Cat Unset","version":"1.0.0","trust":"official","path":"plugins/cat-unset","sha256":"${h_unset}"}]}'
+	cat_path := '${sys_plugins}/catalog.json'
+	os.write_file(cat_path, unsigned_cat) or { panic(err) }
+
+	// 1. Unsigned bundled catalog without .minisig or pubkey must fail closed offline,
+	//    and must not claim offline_bundled=true online (falls back to clone).
+	off_unsigned := community_plugin_catalog_report_with_options(CommunityPluginOptions{
+		offline: true
+	})
+	assert !off_unsigned.ok
+	assert off_unsigned.data['error'] == 'catalogue-invalid'
+	assert off_unsigned.message.contains('unsigned'), off_unsigned.message
+
+	git := '${root}/git-fail'
+	community_plugins_test_write_executable(git, '#!/bin/sh\necho offline-clone-refused >&2\nexit 1\n')
+	os.setenv('HORNERO_GIT_BIN', git, true)
+	on_unsigned := community_plugin_catalog_report_with_options(CommunityPluginOptions{
+		offline: false
+	})
+	assert !on_unsigned.ok
+	assert on_unsigned.data['error'] == 'catalogue-unavailable'
+
+	// 2. Sign bundled catalog, enable cat-reauth, remove cat-rem, then escalate cat-reauth.
+	community_plugins_test_sign_catalog(root, cat_path, unsigned_cat)
+	assert community_plugin_enable_report(CommunityPluginOptions{ value: 'cat-reauth', yes: true }).ok
+	assert community_plugin_remove_report(CommunityPluginOptions{ value: 'cat-rem', yes: true }).ok
+
+	h_reauth2 := community_plugins_test_write_v3_plugin('${sys_plugins}/store/cat-reauth', 'cat-reauth',
+		'Cat Reauth', '1.1.0', '{"processCommands":["date","curl"]}')
+	cat_v2 := '{"schemaVersion":1,"generatedFrom":"${'b'.repeat(40)}","plugins":[{"id":"cat-rem","name":"Cat Rem","version":"1.0.0","trust":"official","path":"plugins/cat-rem","sha256":"${h_rem}"},{"id":"cat-reauth","name":"Cat Reauth","version":"1.1.0","trust":"official","path":"plugins/cat-reauth","sha256":"${h_reauth2}","capabilities":{"processCommands":["date","curl"]}},{"id":"cat-unset","name":"Cat Unset","version":"1.0.0","trust":"official","path":"plugins/cat-unset","sha256":"${h_unset}"}]}'
+	os.write_file(cat_path, cat_v2) or { panic(err) }
+	community_plugins_test_sign_catalog(root, cat_path, cat_v2)
+
+	cat_res := community_plugin_catalog_report_with_options(CommunityPluginOptions{ offline: true })
+	assert cat_res.ok, cat_res.message
+	assert cat_res.data['offline'] == 'true'
+	assert cat_res.data['source'] == 'bundled://${cat_path}'
+
+	cat_rows := json2.decode[[]json2.Any](cat_res.data['plugins']) or { panic(err) }
+	assert cat_rows.len == 3
+	list_res := community_plugin_list_report()
+	assert list_res.ok
+	list_rows := json2.decode[[]json2.Any](list_res.data['plugins']) or { panic(err) }
+	mut list_by_id := map[string]map[string]json2.Any{}
+	for lr in list_rows {
+		lm := lr.as_map()
+		list_by_id[lm['id']!.str()] = lm
+	}
+
+	for cr in cat_rows {
+		rm := cr.as_map()
+		id := rm['id']!.str()
+		loc := rm['local']!.as_map()
+		lm := list_by_id[id]
+		assert (loc['enabled']! as bool) == (lm['enabled']! as bool)
+		assert loc['user_decision']!.str() == lm['user_decision']!.str()
+		assert loc['scope']!.str() == lm['scope']!.str()
+		assert (loc['reauth_required']! as bool) == (lm['reauth_required']! as bool)
+		match id {
+			'cat-rem' {
+				assert rm['state']!.str() == 'available'
+				assert rm['installed_version']!.str() == ''
+				assert !(rm['enabled']! as bool)
+				assert !(rm['update_available']! as bool)
+				assert loc['user_decision']!.str() == 'removed'
+				assert loc['scope']!.str() == 'system'
+				assert !(loc['reauth_required']! as bool)
+			}
+			'cat-reauth' {
+				assert rm['state']!.str() == 'installed'
+				assert !(rm['enabled']! as bool)
+				assert !(loc['enabled']! as bool)
+				assert loc['user_decision']!.str() == 'enabled'
+				assert loc['scope']!.str() == 'system'
+				assert loc['reauth_required']! as bool
+			}
+			'cat-unset' {
+				assert rm['state']!.str() == 'installed'
+				assert !(rm['enabled']! as bool)
+				assert loc['user_decision']!.str() == 'unset'
+				assert loc['scope']!.str() == 'system'
+				assert !(loc['reauth_required']! as bool)
+			}
+			else {
+				assert false
+			}
+		}
+	}
+}
