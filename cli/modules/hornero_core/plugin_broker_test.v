@@ -1,5 +1,7 @@
 module hornero_core
 
+import crypto.ed25519
+import encoding.base64
 import os
 import time
 import x.json2
@@ -288,4 +290,88 @@ fn test_plugin_broker_policy_baseline_is_read_only() {
 		...base
 		action: 'desktop.observe'
 	}).decision == 'deny'
+}
+
+fn test_plugin_broker_v2_missing_baseline_and_escalation_fail_closed_while_v1_compat_preserved() {
+	root, saved := plugin_broker_test_env('v2-baseline')
+	defer {
+		plugin_broker_test_restore(saved)
+		os.rmdir_all(root) or {}
+	}
+	_, receipts := community_plugin_roots()
+
+	// 1. schema_version: 2 user receipt missing authorized_capabilities with privileged capabilities must fail closed.
+	missing_payload := plugin_broker_test_install('broker-v2-missing-caps', ',"networkHosts":["api.example.invalid"],"actions":["plugin_file_read","system_info"]',
+		true, true)
+	missing_hash := community_plugin_payload_hash(missing_payload)
+	os.write_file(os.join_path(receipts, 'broker-v2-missing-caps.json'), '{"schema_version":2,"id":"broker-v2-missing-caps","name":"Broker Fixture","version":"1.0.0","source":"https://example.invalid/broker-v2-missing-caps.git","revision":"${'a'.repeat(40)}","installed_at":"1","enabled":true,"trusted_hash":"${missing_hash}","user_decision":"enabled","install_scope":"user","authorized_sha256":"${missing_hash}"}\n') or {
+		panic(err)
+	}
+	if _ := plugin_broker_subject('broker-v2-missing-caps') {
+		assert false, 'v2 user receipt missing authorized_capabilities with privileged caps must fail closed'
+	}
+	missing_exec := plugin_broker_exec_report('broker-v2-missing-caps', 'plugin_file_read',
+		'notes.txt', false, false)
+	assert !missing_exec.ok
+	assert missing_exec.message.contains('gained capabilities')
+
+	// 2. schema_version: 2 user receipt with empty authorized_capabilities ({}) denies escalated privileged actions.
+	esc_payload := plugin_broker_test_install('broker-v2-escalated', ',"actions":["plugin_file_read"]',
+		true, true)
+	esc_hash := community_plugin_payload_hash(esc_payload)
+	os.write_file(os.join_path(receipts, 'broker-v2-escalated.json'), '{"schema_version":2,"id":"broker-v2-escalated","name":"Broker Fixture","version":"1.0.0","source":"https://example.invalid/broker-v2-escalated.git","revision":"${'a'.repeat(40)}","installed_at":"1","enabled":true,"trusted_hash":"${esc_hash}","user_decision":"enabled","install_scope":"user","authorized_sha256":"${esc_hash}","authorized_capabilities":{}}\n') or {
+		panic(err)
+	}
+	esc_exec := plugin_broker_exec_report('broker-v2-escalated', 'plugin_file_read',
+		'notes.txt', false, false)
+	assert !esc_exec.ok
+	assert esc_exec.message.contains('gained capabilities')
+
+	// 3. Matching authorized_capabilities and authorized_sha256 allows execution.
+	os.write_file(os.join_path(receipts, 'broker-v2-escalated.json'), '{"schema_version":2,"id":"broker-v2-escalated","name":"Broker Fixture","version":"1.0.0","source":"https://example.invalid/broker-v2-escalated.git","revision":"${'a'.repeat(40)}","installed_at":"1","enabled":true,"trusted_hash":"${esc_hash}","user_decision":"enabled","install_scope":"user","authorized_sha256":"${esc_hash}","authorized_capabilities":{"actions":["plugin_file_read"]}}\n') or {
+		panic(err)
+	}
+	ok_v2 := plugin_broker_exec_report('broker-v2-escalated', 'plugin_file_read', 'notes.txt',
+		false, false)
+	assert ok_v2.ok, ok_v2.message
+
+	// 4. Signed user plugin without authorized_sha256 / trusted_hash must fail closed (auth_sha parity).
+	pub_key, priv_key := ed25519.generate_key() or { panic(err) }
+	key_id := [u8(1), 2, 3, 4, 5, 6, 7, 8]
+	mut pub_raw := [u8(`E`), `d`]
+	pub_raw << key_id
+	pub_raw << pub_key
+	pub_str := base64.encode(pub_raw)
+	signed_root, _ := community_plugin_roots()
+	signed_dir := os.join_path(signed_root, 'broker-signed-no-sha')
+	os.mkdir_all(signed_dir) or { panic(err) }
+	os.write_file(os.join_path(signed_dir, 'Main.qml'), 'import QtQuick\nItem {}\n') or {
+		panic(err)
+	}
+	os.write_file(os.join_path(signed_dir, 'notes.txt'), 'signed note\n') or { panic(err) }
+	files_hash := plugin_files_sha256(signed_dir, {
+		'files': json2.Any([json2.Any('Main.qml'), json2.Any('notes.txt')])
+	})
+	sig_bytes := priv_key.sign(files_hash.bytes()) or { panic(err) }
+	mut sig_raw := [u8(`E`), `d`]
+	sig_raw << key_id
+	sig_raw << sig_bytes
+	sig_str := base64.encode(sig_raw)
+	os.write_file(os.join_path(signed_dir, 'manifest.json'), '{"schemaVersion":1,"id":"broker-signed-no-sha","name":"Signed No Sha","version":"1.0.0","files":["Main.qml","notes.txt"],"capabilities":{"actions":["plugin_file_read"]},"signing":{"publicKey":"${pub_str}","signature":"${sig_str}"}}') or {
+		panic(err)
+	}
+	os.write_file(os.join_path(receipts, 'broker-signed-no-sha.json'), '{"schema_version":2,"id":"broker-signed-no-sha","name":"Signed No Sha","version":"1.0.0","source":"https://example.invalid/signed.git","revision":"${'a'.repeat(40)}","installed_at":"1","enabled":true,"user_decision":"enabled","install_scope":"user","authorized_capabilities":{"actions":["plugin_file_read"]}}\n') or {
+		panic(err)
+	}
+	no_sha_exec := plugin_broker_exec_report('broker-signed-no-sha', 'plugin_file_read',
+		'notes.txt', false, false)
+	assert !no_sha_exec.ok
+	assert no_sha_exec.message.contains('authorization does not match')
+
+	// 5. schema_version: 1 user receipt without authorized_capabilities continues to pass.
+	plugin_broker_test_install('broker-v1-compat', ',"actions":["plugin_file_read"]', true,
+		true)
+	v1_exec := plugin_broker_exec_report('broker-v1-compat', 'plugin_file_read', 'notes.txt',
+		false, false)
+	assert v1_exec.ok, v1_exec.message
 }

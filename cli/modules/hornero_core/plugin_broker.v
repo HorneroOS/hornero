@@ -241,13 +241,25 @@ fn plugin_broker_subject(id string) !PluginBrokerSubject {
 	} else {
 		trust = community_plugin_trust_state(record, payload)
 		caps := community_plugin_declared_capabilities(record, payload)
-		if record.authorized_capabilities is map[string]json2.Any
-			&& community_plugin_capabilities_escalated(record.authorized_capabilities, caps) {
+		mut baseline_caps := record.catalog_capabilities
+		if record.authorized_capabilities is map[string]json2.Any {
+			baseline_caps = record.authorized_capabilities
+		}
+		has_user_baseline := record.schema_version >= 2
+			|| baseline_caps is map[string]json2.Any
+		if has_user_baseline && community_plugin_capabilities_escalated(baseline_caps, caps) {
 			return error('plugin ${id} gained capabilities after authorization; re-enable it explicitly after review: horneroctl plugin enable ${id} --yes')
 		}
 	}
 	if trust !in ['official', 'trusted', 'signed'] {
 		return error('plugin ${id} is ${trust}: broker actions require a trusted payload. Review the code, then run: horneroctl plugin trust ${id} --yes')
+	}
+	if !is_system {
+		auth_sha := community_plugin_effective_authorized_sha256(record)
+		cur_sha := community_plugin_payload_hash(payload)
+		if auth_sha.len == 0 || (auth_sha != cur_sha && trust != 'official') {
+			return error('plugin ${id} authorization does not match the current payload; re-enable it explicitly: horneroctl plugin enable ${id} --yes')
+		}
 	}
 	manifest := community_plugin_manifest(payload) or { return error(err.msg()) }
 	declared := plugin_broker_declared_actions(manifest) or { return error(err.msg()) }
