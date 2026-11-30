@@ -1,0 +1,261 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/HorneroOS/hornero/blob/main/editions/extensions-composition.schema.json",
+  "title": "HorneroOS Extension Composition Policy",
+  "description": "Canonical edition-scoped extension composition policy for HorneroOS. Strictly separates the 8 lifecycle states, forbids silent pre-enablement, and references HorneroOS/plugins catalogue IDs without duplicating metadata.",
+  "type": "object",
+  "required": [
+    "apiVersion",
+    "kind",
+    "schemaVersion",
+    "lifecycleStates",
+    "catalogRef",
+    "activationPolicies",
+    "profiles",
+    "editions"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "apiVersion": {
+      "const": "hornero.os/v1"
+    },
+    "kind": {
+      "const": "ExtensionComposition"
+    },
+    "schemaVersion": {
+      "const": 1
+    },
+    "lifecycleStates": {
+      "type": "array",
+      "minItems": 8,
+      "maxItems": 8,
+      "uniqueItems": true,
+      "items": {
+        "enum": [
+          "available_in_catalogue",
+          "bundled_with_media",
+          "installed_on_system",
+          "discovered_by_session",
+          "trusted_authorized",
+          "enabled",
+          "visible",
+          "running"
+        ]
+      }
+    },
+    "catalogRef": {
+      "type": "object",
+      "required": ["repository", "manifestPinComponent"],
+      "additionalProperties": false,
+      "properties": {
+        "repository": {
+          "const": "https://github.com/HorneroOS/plugins"
+        },
+        "manifestPinComponent": {
+          "const": "plugins"
+        }
+      }
+    },
+    "activationPolicies": {
+      "type": "object",
+      "required": [
+        "recommended-first-flight",
+        "contextual-hardware",
+        "contextual-mode",
+        "on-demand",
+        "opt-in",
+        "discoverable-only"
+      ],
+      "additionalProperties": false,
+      "patternProperties": {
+        "^[a-z0-9-]+$": {
+          "type": "object",
+          "required": ["defaultEnabled", "requiresExplicitConsent", "description"],
+          "additionalProperties": false,
+          "properties": {
+            "defaultEnabled": {
+              "const": false
+            },
+            "requiresExplicitConsent": {
+              "const": true
+            },
+            "promptSurface": {
+              "enum": [
+                "welcome-first-flight",
+                "hardware-match",
+                "experience-mode",
+                "control-center-only",
+                "never-prompt"
+              ]
+            },
+            "description": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        }
+      }
+    },
+    "profiles": {
+      "type": "object",
+      "required": [
+        "base-graphical",
+        "developer",
+        "studio",
+        "gaming",
+        "optional",
+        "headless"
+      ],
+      "additionalProperties": false,
+      "patternProperties": {
+        "^[a-z0-9-]+$": {
+          "type": "object",
+          "required": [
+            "title",
+            "packageName",
+            "compatibleEditions",
+            "graphical",
+            "preinstalledByDefault",
+            "inherits",
+            "entries"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "title": {
+              "type": "string",
+              "minLength": 1
+            },
+            "packageName": {
+              "type": ["string", "null"],
+              "pattern": "^hornero-plugins-[a-z0-9-]+$"
+            },
+            "compatibleEditions": {
+              "type": "array",
+              "items": {
+                "enum": ["desktop", "studio", "gaming", "server", "agents"]
+              },
+              "uniqueItems": true
+            },
+            "graphical": {
+              "type": "boolean"
+            },
+            "preinstalledByDefault": {
+              "type": "boolean"
+            },
+            "inherits": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^[a-z0-9-]+$"
+              },
+              "uniqueItems": true
+            },
+            "highlights": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^[a-z0-9-]+$"
+              },
+              "uniqueItems": true
+            },
+            "entries": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": ["id", "activationPolicy"],
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "pattern": "^[a-z0-9][a-z0-9-]{0,47}$"
+                  },
+                  "activationPolicy": {
+                    "enum": [
+                      "recommended-first-flight",
+                      "contextual-hardware",
+                      "contextual-mode",
+                      "on-demand",
+                      "opt-in",
+                      "discoverable-only"
+                    ]
+                  },
+                  "hardwarePredicate": {
+                    "enum": ["battery", "audio-input", "audio-output", "network"]
+                  },
+                  "modeAffinity": {
+                    "type": "array",
+                    "items": {
+                      "enum": ["focus", "everyday", "signal", "gaming", "studio"]
+                    },
+                    "uniqueItems": true
+                  },
+                  "welcomeBundle": {
+                    "enum": [
+                      "essentials",
+                      "companion",
+                      "instrument-deck",
+                      "developer",
+                      "studio",
+                      "gaming",
+                      "none"
+                    ]
+                  },
+                  "notes": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "editions": {
+      "type": "object",
+      "required": ["desktop", "studio", "gaming", "server", "agents"],
+      "additionalProperties": false,
+      "patternProperties": {
+        "^(desktop|studio|gaming|server|agents)$": {
+          "type": "object",
+          "required": [
+            "graphical",
+            "baseProfile",
+            "editionProfiles",
+            "optionalCapabilities",
+            "forbiddenCapabilities"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "graphical": {
+              "type": "boolean"
+            },
+            "baseProfile": {
+              "type": ["string", "null"]
+            },
+            "editionProfiles": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "uniqueItems": true
+            },
+            "optionalCapabilities": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "uniqueItems": true
+            },
+            "forbiddenCapabilities": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "uniqueItems": true
+            }
+          }
+        }
+      }
+    }
+  }
+}

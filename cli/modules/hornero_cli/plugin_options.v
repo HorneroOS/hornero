@@ -6,6 +6,8 @@ pub:
 	value             string
 	dry_run           bool
 	yes               bool
+	offline           bool
+	edition           string
 	name              string
 	author            string
 	desc              string
@@ -24,7 +26,7 @@ pub fn parse_plugin(args []string) !PluginCmdOptions {
 	}
 	leaf := args[0]
 	if leaf !in ['install', 'install-local', 'remove', 'list', 'validate', 'new', 'enable', 'disable',
-		'trust', 'catalog', 'community', 'action'] {
+		'trust', 'catalog', 'community', 'action', 'composition'] {
 		return error('unknown plugin subcommand: ${leaf}.\nRun: horneroctl plugin --help')
 	}
 	mut value := ''
@@ -36,9 +38,11 @@ pub fn parse_plugin(args []string) !PluginCmdOptions {
 	mut desc := ''
 	mut license := ''
 	mut dir := ''
+	mut edition := ''
 	mut expected_revision := ''
 	mut dry_run := false
 	mut yes := false
+	mut offline := false
 	mut i := 1
 	for i < args.len {
 		arg := args[i]
@@ -49,6 +53,36 @@ pub fn parse_plugin(args []string) !PluginCmdOptions {
 		}
 		if arg == '--yes' {
 			yes = true
+			i++
+			continue
+		}
+		if arg == '--offline' {
+			if leaf != 'catalog' {
+				return error('--offline is only valid with plugin catalog.\nExample: horneroctl plugin catalog --offline --json')
+			}
+			offline = true
+			i++
+			continue
+		}
+		if arg == '--edition' {
+			if leaf != 'composition' {
+				return error('--edition is only valid with plugin composition.\nExample: horneroctl plugin composition --edition desktop --json')
+			}
+			if i + 1 >= args.len || args[i + 1].starts_with('-') {
+				return error('missing value for --edition.\nExample: horneroctl plugin composition --edition desktop --json')
+			}
+			edition = args[i + 1]
+			i += 2
+			continue
+		}
+		if arg.starts_with('--edition=') {
+			if leaf != 'composition' {
+				return error('--edition is only valid with plugin composition.\nExample: horneroctl plugin composition --edition desktop --json')
+			}
+			edition = arg.all_after('=')
+			if edition.len == 0 {
+				return error('missing value for --edition.\nExample: horneroctl plugin composition --edition desktop --json')
+			}
 			i++
 			continue
 		}
@@ -128,8 +162,19 @@ pub fn parse_plugin(args []string) !PluginCmdOptions {
 	if leaf == 'list' && (value.len > 0 || dry_run || yes) {
 		return error('plugin list takes no arguments.\nExample: horneroctl plugin list --json')
 	}
+	if leaf == 'composition' {
+		if value.len > 0 || dry_run || yes {
+			return error('plugin composition is read-only and accepts only --edition.\nExample: horneroctl plugin composition --edition desktop --json')
+		}
+		if edition.len > 0 && edition !in ['desktop', 'studio', 'gaming', 'server', 'agents'] {
+			return error('unknown edition: ${edition}.\nValid editions: desktop, studio, gaming, server, agents.\nExample: horneroctl plugin composition --edition desktop --json')
+		}
+	}
 	if expected_revision.len > 0 && (leaf != 'catalog' || value !in ['install', 'update']) {
 		return error('--revision is only valid with plugin catalog install/update')
+	}
+	if offline && (leaf != 'catalog' || value.len > 0) {
+		return error('--offline is only valid with plugin catalog.\nExample: horneroctl plugin catalog --offline --json')
 	}
 	if leaf == 'community' && (value != 'list' || dry_run || yes) {
 		return error('plugin community supports only the read/list command.\nExample: horneroctl plugin community list --json')
@@ -165,6 +210,8 @@ pub fn parse_plugin(args []string) !PluginCmdOptions {
 		value:             value
 		dry_run:           dry_run
 		yes:               yes
+		offline:           offline
+		edition:           edition
 		name:              name
 		author:            author
 		desc:              desc

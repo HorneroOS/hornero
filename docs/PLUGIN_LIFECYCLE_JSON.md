@@ -36,14 +36,15 @@ passes `--yes` only from its own second, confirming click.
 
 | Verb | Success `data` keys |
 | --- | --- |
-| `plugin list` | `plugins`: array of `{id, name, version, installed, enabled, trust, signer, source, revision, catalog_sha256, capabilities, capabilities_verified, rollback_available}` |
-| `plugin catalog` | `plugins`, `source`, `revision` (catalogue commit). Rows below |
+| `plugin list` | `plugins`: array of `{id, name, version, installed, enabled, trust, signer, source, revision, catalog_sha256, capabilities, capabilities_verified, rollback_available, scope, path, provenance, authorized, user_decision, update_available, reauth_required}` |
+| `plugin catalog [--offline]` | `plugins`, `source`, `revision`, `offline` (`"true"` when served from bundled `/usr/share/hornero/plugins/catalog.json`). Rows below |
+| `plugin composition [--edition <name>]` | `edition`, `edition_source`, `graphical`, `base_profile`, `edition_profiles`, `optional_capabilities`, `profiles`, `plugins`, `source` |
 | `plugin catalog install <id> [--revision <commit>]` | `id`, `path`, `revision`, `sha256` (dry run: `dry_run`, `id`, `sha256`, `revision`) |
 | `plugin catalog update <id> [--revision <commit>]` | `id`, `from`, `version`, `revision`, `sha256`; already current: `id`, `version`, `revision` |
 | `plugin catalog rollback <id>` | `id`, `version` |
-| `plugin remove <id>` | `id`, `version`, `was_enabled`, `rollback_copy` (`"true"` when a kept rollback copy was also removed) |
+| `plugin remove <id>` | `id`, `version`, `was_enabled`, `rollback_copy` (`"true"` when a kept rollback copy was also removed; system-bundled entries mark `user_decision: "removed"` in user state) |
 | `plugin trust <id>` | `id`, `hash`, `trust` |
-| `plugin enable <id>` / `plugin disable <id>` | `id`, `enabled` |
+| `plugin enable <id>` / `plugin disable <id>` | `id`, `enabled`, `scope`, `user_decision` |
 
 `--revision` pins the catalogue commit the person was reading. If the
 catalogue moved on, install and update fail with `catalogue-changed` instead
@@ -58,8 +59,8 @@ plus:
 
 | Key | Meaning |
 | --- | --- |
-| `state` | `available` or `installed` (a receipt exists) |
-| `installed_version`, `enabled`, `installed_source` | From the local receipt; empty/false when not installed |
+| `state` | `available` or `installed` (a receipt exists or the plugin is present under a system plugins store) |
+| `installed_version`, `enabled`, `installed_source` | From the local receipt (or discovered system bundle when no receipt exists yet); empty/false when not installed |
 | `update_available` | The receipt came from the official catalogue and the catalogue now ships a different version or payload hash |
 | `rollback_available` | A kept previous payload exists and matches its recorded hash |
 | `signer` | Who vouches for the catalogue payload: `HorneroOS/plugins (official catalogue)` |
@@ -110,7 +111,11 @@ local files and never fetches an image.
 
 ## Remove
 
-`plugin remove <id>` deletes only receipt-owned data: the payload directory,
+`plugin remove <id>` deletes only receipt-owned user data: the user payload directory,
 the kept rollback copy (`<id>.previous`) and a staged rollback leftover
-(`<id>.rollback-current`), then the receipt. The extension's settings live in
+(`<id>.rollback-current`), then the receipt. For system-bundled plugins under
+`/usr/share/hornero/plugins/store/<id>`, read-only system files are never touched;
+instead, any receipt-owned user override is removed and the user receipt records
+`user_decision: "removed"` (`enabled: false`, `install_scope: "system"`) so
+package upgrades preserve the removal. The extension's settings live in
 the shell configuration and are kept, so a reinstall picks them up.

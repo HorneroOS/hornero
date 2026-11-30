@@ -21,9 +21,9 @@ import os
 // core result + dispatch + help with Examples + unit tests, and
 // --json/--quiet/--dry-run semantics per cli/AGENTS.md.
 const known_commands = ['version', 'doctor', 'shell', 'appearance', 'config', 'package', 'update',
-	'backup', 'power', 'lock', 'hypr', 'plugin', 'hardware', 'completion', 'welcome', 'mode',
-	'wallpaper', 'capture', 'apps', 'store', 'system', 'assistant', 'studio', 'gaming', 'bluetooth',
-	'recovery', 'agent', 'github', 'profile', 'playground', 'presenter', 'help']
+	'backup', 'power', 'lock', 'hypr', 'plugin', 'hardware', 'audio', 'completion', 'welcome',
+	'mode', 'wallpaper', 'capture', 'apps', 'store', 'system', 'assistant', 'studio', 'gaming',
+	'bluetooth', 'recovery', 'agent', 'github', 'profile', 'playground', 'presenter', 'help']
 
 // dispatch is the testable entry point: it returns the process exit code and
 // never calls exit() itself. cmd/agent entry maps the return to exit(code).
@@ -135,6 +135,9 @@ pub fn dispatch(args []string) int {
 		'hardware' {
 			run_hardware(rest[1..], mode)
 		}
+		'audio' {
+			run_audio(rest[1..], mode)
+		}
 		'bluetooth' {
 			run_bluetooth(rest[1..], mode)
 		}
@@ -222,6 +225,9 @@ fn run_plugin(args []string, mode hornero_core.RenderMode) int {
 	if opts.leaf == 'list' {
 		return render(hornero_core.community_plugin_list_report(), mode)
 	}
+	if opts.leaf == 'composition' {
+		return render(hornero_core.community_plugin_composition_report(opts.edition), mode)
+	}
 	if opts.leaf == 'community' {
 		return render(hornero_core.community_plugin_registry_list_report(), mode)
 	}
@@ -279,7 +285,9 @@ fn run_plugin(args []string, mode hornero_core.RenderMode) int {
 				yes:     opts.yes
 			}), mode)
 		}
-		return render(hornero_core.community_plugin_catalog_report(), mode)
+		return render(hornero_core.community_plugin_catalog_report_with_options(hornero_core.CommunityPluginOptions{
+			offline: opts.offline
+		}), mode)
 	}
 	if opts.leaf == 'install' {
 		return render(hornero_core.community_plugin_install_report(hornero_core.CommunityPluginOptions{
@@ -2677,6 +2685,23 @@ fn run_wallpaper(args []string, mode hornero_core.RenderMode) int {
 	}
 }
 
+fn run_audio(args []string, mode hornero_core.RenderMode) int {
+	opts := parse_audio_cmd(args) or {
+		return render_error(hornero_core.err_usage('audio.usage', err.msg()), mode)
+	}
+	return render(hornero_core.audio_eq_report(hornero_core.AudioEqOptions{
+		action:  opts.action
+		preset:  opts.preset
+		band:    opts.band
+		gain_db: opts.gain_db
+		balance: opts.balance
+		mono:    opts.mono
+		force:   opts.force
+		dry_run: opts.dry_run
+		yes:     opts.yes
+	}), mode)
+}
+
 fn run_capture(args []string, mode hornero_core.RenderMode) int {
 	opts := parse_capture_cmd(args) or {
 		return render_error(hornero_core.err_usage('capture.usage', err.msg()), mode)
@@ -2684,6 +2709,26 @@ fn run_capture(args []string, mode hornero_core.RenderMode) int {
 	match opts.group {
 		'status' {
 			return render(hornero_core.capture_status_report(), mode)
+		}
+		'ocr' {
+			return render(hornero_core.capture_ocr_report(hornero_core.CaptureOcrOptions{
+				lang:    opts.lang
+				region:  opts.region
+				dry_run: opts.dry_run
+				yes:     opts.yes
+			}), mode)
+		}
+		'ocr-langs' {
+			return render(hornero_core.capture_ocr_langs_report(hornero_core.CaptureOcrLangsOptions{
+				action: opts.leaf
+			}), mode)
+		}
+		'color' {
+			return render(hornero_core.capture_color_report(hornero_core.CaptureColorOptions{
+				format:  opts.format
+				dry_run: opts.dry_run
+				yes:     opts.yes
+			}), mode)
 		}
 		'screenshot' {
 			if opts.fullscreen && opts.region {
