@@ -87,3 +87,81 @@ fn test_wallpaper_json_and_quiet_modes() {
 		'--dry-run']) == 0
 	wp_dispatch_teardown()
 }
+
+fn test_wallpaper_cc0_pagination_and_thumb_dispatch() {
+	wp_dispatch_setup()
+	defer {
+		os.unsetenv('HORNERO_CURL_BIN')
+		os.unsetenv('HORNERO_WALLPAPER_OFFLINE')
+		os.unsetenv('HORNERO_WALLPAPER_THUMB_CACHE_DIR')
+		wp_dispatch_teardown()
+	}
+
+	// Option parsing for CC0 sources, pagination, --no-cache, and thumb
+	aic_opts := parse_wallpaper_cmd(['discover', 'starry', 'night', '--source', 'AIC', '--page',
+		'2', '--limit', '12', '--no-cache', '--dry-run']) or { panic(err) }
+	assert aic_opts.source == 'aic'
+	assert aic_opts.page == 2
+	assert aic_opts.limit == 12
+	assert aic_opts.no_cache
+	assert aic_opts.dry_run
+
+	off_opts := parse_wallpaper_cmd(['discover', 'cosmos', '--source=nasa', '--offset=15']) or {
+		panic(err)
+	}
+	assert off_opts.source == 'nasa'
+	assert off_opts.offset == 15
+
+	all_opts := parse_wallpaper_cmd(['discover', 'andes', '--source', 'all']) or { panic(err) }
+	assert all_opts.source == 'all'
+
+	thumb_opts := parse_wallpaper_cmd(['thumb',
+		'https://www.artic.edu/iiif/2/12345/full/640,/0/default.jpg', '--dry-run']) or {
+		panic(err)
+	}
+	assert thumb_opts.action == 'thumb'
+	assert thumb_opts.dry_run
+
+	// Reject mutually exclusive --page + --offset, out-of-range bounds, --color on non-wallhaven, --yes on thumb
+	for bad_cmd in [
+		['discover', 'forest', '--page', '2', '--offset', '10'],
+		['discover', 'forest', '--page', '0'],
+		['discover', 'forest', '--offset', '-1'],
+		['discover', 'forest', '--source', 'aic', '--color', '1e1e2e'],
+		['discover', 'forest', '--source', 'all', '--color', '1e1e2e'],
+		['thumb'],
+		['thumb', 'https://www.artic.edu/iiif/2/1/full/640,/0/default.jpg', '--yes'],
+		['thumb', 'https://www.artic.edu/iiif/2/1/full/640,/0/default.jpg', 'extra'],
+	] {
+		if _ := parse_wallpaper_cmd(bad_cmd) {
+			assert false, 'expected parse error for ${bad_cmd}'
+		}
+	}
+
+	// Help coverage for new sources and thumb
+	assert command_help('wallpaper').contains('thumb')
+	assert command_help('wallpaper discover').contains('aic')
+	assert command_help('wallpaper discover').contains('--page')
+	assert command_help('wallpaper thumb').contains('Examples:')
+	assert dispatch(['horneroctl', 'wallpaper', 'thumb', '--help']) == 0
+
+	// Offline dry-run and validation exit codes with nonexistent curl
+	os.setenv('HORNERO_CURL_BIN', '/nonexistent-curl-hornero-test', true)
+	os.setenv('HORNERO_WALLPAPER_OFFLINE', '1', true)
+	assert dispatch(['horneroctl', '--quiet', 'wallpaper', 'discover', 'forest', '--page', '2',
+		'--offset', '10']) == 2
+	assert dispatch(['horneroctl', '--quiet', 'wallpaper', 'discover', 'forest', '--source', 'aic',
+		'--color', 'ff5500']) == 2
+	assert dispatch(['horneroctl', '--json', 'wallpaper', 'discover', 'forest', '--source', 'aic',
+		'--page', '2', '--dry-run']) == 0
+	assert dispatch(['horneroctl', '--json', 'wallpaper', 'discover', 'forest', '--source', 'met',
+		'--offset', '8', '--dry-run']) == 0
+	assert dispatch(['horneroctl', '--json', 'wallpaper', 'discover', 'forest', '--source', 'all',
+		'--dry-run']) == 0
+	assert dispatch(['horneroctl', '--quiet', 'wallpaper', 'discover', 'forest', '--source', 'nasa']) == 1
+	assert dispatch(['horneroctl', '--json', 'wallpaper', 'thumb',
+		'https://www.artic.edu/iiif/2/abc/full/640,/0/default.jpg', '--dry-run']) == 0
+	assert dispatch(['horneroctl', '--quiet', 'wallpaper', 'thumb', 'https://evil.com/a.jpg']) == 1
+	assert dispatch(['horneroctl', '--quiet', 'wallpaper', 'thumb',
+		'https://www.artic.edu/iiif/2/abc/full/640,/0/default.jpg']) == 1
+}

@@ -1333,17 +1333,19 @@ Examples:
 '
 		}
 		'wallpaper' {
-			return 'Usage: horneroctl wallpaper <set|current|discover|download> [options]
+			return 'Usage: horneroctl wallpaper <set|current|discover|download|thumb> [options]
 
   set <path> [--dry-run]    Set the wallpaper image (needs --yes)
   current [path]            Print the current wallpaper path (read-only)
-  discover <query> [opts]   Search optional public wallpaper APIs (wikimedia|wallhaven)
+  discover <query> [opts]   Search optional public wallpaper APIs (wikimedia|wallhaven|aic|nasa|met|all)
   download <url> [opts]     Download an allowlisted HTTPS wallpaper image (needs --yes)
+  thumb <url> [opts]        Cache an allowlisted HTTPS thumbnail under \$XDG_CACHE_HOME
 
 Local `set` and `current` are 100% offline and use the canonical Hornero
 wallpaper pointer, which the shell watches. `set` replaces it atomically
 and refreshes the lock backdrop; it never changes a colour (themes own all
-colours). `discover` and `download` only contact the network when invoked.
+colours). `discover`, `download`, and `thumb` only contact the network when invoked
+(cached hits stay offline; `HORNERO_WALLPAPER_OFFLINE=1` blocks remote calls).
 
 Mutations need --yes; --dry-run only previews.
 
@@ -1353,26 +1355,39 @@ Examples:
   horneroctl wallpaper set ~/wall.jpg --dry-run
   horneroctl wallpaper set ~/wall.jpg --yes
   horneroctl wallpaper discover "mountain landscape" --json
+  horneroctl wallpaper discover "andes" --source all --page 1 --json
   horneroctl wallpaper discover "minimal dark" --source wallhaven --min-width 1920 --json
   horneroctl wallpaper download https://w.wallhaven.cc/full/8o/wallhaven-8o29wy.jpg --dry-run
+  horneroctl wallpaper thumb https://www.artic.edu/iiif/2/12345/full/640,/0/default.jpg --dry-run
 '
 		}
 		'wallpaper discover' {
-			return 'Usage: horneroctl wallpaper discover <query> [--source wikimedia|wallhaven] [--limit N] [--min-width W] [--color HEX] [--dry-run] [--json]
+			return 'Usage: horneroctl wallpaper discover <query> [--source wikimedia|wallhaven|aic|nasa|met|all] [--limit N] [--min-width W] [--color HEX] [--page N|--offset N] [--no-cache] [--dry-run] [--json]
 
 Optional, privacy-respecting, zero-API-key wallpaper search. Local wallpaper
 commands (`set`, `current`) never touch the network; `discover` only runs
-when explicitly invoked.
+when explicitly invoked and caches fresh results for 300s under
+\$XDG_CACHE_HOME/hornero/wallpaper-discover/.
 
-  --source <src>    wikimedia (default) or wallhaven (SFW purity=100 enforced)
+  --source <src>    wikimedia (default), wallhaven (SFW purity=100), aic (CC0),
+                    nasa (Public Domain), met (CC0), or all (balanced CC0/open)
   --limit <N>       Maximum results to return (1..50, default 20)
-  --min-width <W>   Minimum image width in pixels
+  --min-width <W>   Minimum image width in pixels (dimensionless sources kept)
   --color <HEX>     Optional 6-digit hex colour filter (e.g. ff5500, wallhaven)
+  --page <N>        1-based result page (1..1000, mutually exclusive with --offset)
+  --offset <N>      0-based result offset (0..10000, mutually exclusive with --page)
+  --no-cache        Bypass discovery cache read for this query
   --dry-run         Preview the API query URL without touching the network
+
+Note: Wallhaven search omits per-uploader license metadata (`license: Unknown`);
+verify uploader terms at `source_url`. Rate limits (HTTP 429) honour `Retry-After`
+inside a 10s aggregate budget.
 
 Examples:
   horneroctl wallpaper discover "andes mountains" --json
-  horneroctl wallpaper discover "forest mist" --source wikimedia --limit 10 --min-width 1920 --json
+  horneroctl wallpaper discover "patagonia" --source all --limit 12 --json
+  horneroctl wallpaper discover "starry night" --source aic --page 2 --json
+  horneroctl wallpaper discover "nebula" --source nasa --json
   horneroctl wallpaper discover "abstract" --source wallhaven --color 1e1e2e --json
   horneroctl wallpaper discover "night sky" --dry-run
 '
@@ -1383,8 +1398,9 @@ Examples:
 Download a discovered wallpaper over HTTPS into \$XDG_DATA_HOME/hornero/wallpapers/discovered/
 (falling back to ~/.local/share/hornero/wallpapers/discovered/; override root
 with HORNERO_WALLPAPERS_DIR or pass --dest). Enforces strict HTTPS-only URLs,
-an allowed-host allowlist (upload.wikimedia.org, w.wallhaven.cc, th.wallhaven.cc),
-a 25 MiB size cap, and PNG/JPEG/WebP magic-byte verification.
+an allowed-host allowlist (upload.wikimedia.org, w.wallhaven.cc, th.wallhaven.cc,
+www.artic.edu, images-assets.nasa.gov, images.metmuseum.org),
+a 25 MiB size cap, no automatic redirects, and PNG/JPEG/WebP magic-byte verification.
 
   --name <slug>     Optional safe filename slug (no path separators or ..)
   --dest <dir>      Destination directory (defaults to \$XDG_DATA_HOME/hornero/wallpapers/discovered)
@@ -1394,6 +1410,22 @@ a 25 MiB size cap, and PNG/JPEG/WebP magic-byte verification.
 Examples:
   horneroctl wallpaper download https://w.wallhaven.cc/full/8o/wallhaven-8o29wy.jpg --dry-run
   horneroctl wallpaper download https://w.wallhaven.cc/full/8o/wallhaven-8o29wy.jpg --name mountain --yes --json
+'
+		}
+		'wallpaper thumb' {
+			return 'Usage: horneroctl wallpaper thumb <url> [--dry-run] [--json]
+
+Fetch and cache an allowlisted HTTPS thumbnail locally under
+\$XDG_CACHE_HOME/hornero/wallpaper-thumbs/ (override with HORNERO_WALLPAPER_THUMB_CACHE_DIR).
+Cache hits return immediately with zero network calls; cache misses download
+without redirects under a 10s timeout, 4 MiB cap, PNG/JPEG/WebP magic-byte check,
+and bounded eviction (256 entries / 64 MiB).
+
+  --dry-run         Validate URL and preview cache target without downloading
+
+Examples:
+  horneroctl wallpaper thumb https://www.artic.edu/iiif/2/12345/full/640,/0/default.jpg --dry-run
+  horneroctl wallpaper thumb https://www.artic.edu/iiif/2/12345/full/640,/0/default.jpg --json
 '
 		}
 		'hardware' {
