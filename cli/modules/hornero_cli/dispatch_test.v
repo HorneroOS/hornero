@@ -529,3 +529,87 @@ fn test_dispatch_doctor_flags_and_update_cli() {
 	assert dispatch(['horneroctl', '--quiet', 'update', '--bogus']) == 2
 	assert dispatch(['horneroctl', '--json', 'update', '--dry-run']) == 0
 }
+
+fn test_dispatch_wallpaper_discover_and_download_flags() {
+	// Discover option parsing
+	d_opts := parse_wallpaper_cmd(['discover', 'andes', 'peaks', '--source', 'wallhaven', '--limit',
+		'12', '--min-width', '1920', '--color', '#1E1E2E', '--dry-run']) or {
+		panic(err)
+	}
+	assert d_opts.action == 'discover'
+	assert d_opts.query == 'andes peaks'
+	assert d_opts.source == 'wallhaven'
+	assert d_opts.limit == 12
+	assert d_opts.min_width == 1920
+	assert d_opts.color == '1e1e2e'
+	assert d_opts.dry_run
+
+	d_eq := parse_wallpaper_cmd(['discover', 'forest', '--source=wikimedia', '--limit=5']) or {
+		panic(err)
+	}
+	assert d_eq.source == 'wikimedia'
+	assert d_eq.limit == 5
+
+	for bad_disc in [
+		['discover'],
+		['discover', 'forest', '--source', 'unsplash'],
+		['discover', 'forest', '--limit', '0'],
+		['discover', 'forest', '--limit', '51'],
+		['discover', 'forest', '--min-width', 'abc'],
+		['discover', 'forest', '--color', 'xyz123'],
+		['discover', 'forest', '--yes'],
+		['discover', 'forest', '--name', 'foo'],
+	] {
+		if _ := parse_wallpaper_cmd(bad_disc) {
+			assert false, 'expected discover parse error for ${bad_disc}'
+		}
+	}
+
+	// Download option parsing
+	dl_opts := parse_wallpaper_cmd(['download', 'https://w.wallhaven.cc/full/8o/wallhaven-8o29wy.jpg',
+		'--name', 'andes-peak', '--dest', '/tmp/hx-wp-dest', '--dry-run']) or { panic(err) }
+	assert dl_opts.action == 'download'
+	assert dl_opts.path == 'https://w.wallhaven.cc/full/8o/wallhaven-8o29wy.jpg'
+	assert dl_opts.name == 'andes-peak'
+	assert dl_opts.dest == '/tmp/hx-wp-dest'
+	assert dl_opts.dry_run
+
+	for bad_dl in [
+		['download'],
+		['download', 'https://w.wallhaven.cc/a.jpg', 'extra'],
+		['download', 'https://w.wallhaven.cc/a.jpg', '--source', 'wallhaven'],
+		['download', 'https://w.wallhaven.cc/a.jpg', '--name'],
+	] {
+		if _ := parse_wallpaper_cmd(bad_dl) {
+			assert false, 'expected download parse error for ${bad_dl}'
+		}
+	}
+
+	// Help & Examples contract
+	assert command_help('wallpaper discover').contains('Examples:')
+	assert command_help('wallpaper download').contains('Examples:')
+	assert dispatch(['horneroctl', 'wallpaper', 'discover', '--help']) == 0
+	assert dispatch(['horneroctl', 'wallpaper', 'download', '--help']) == 0
+
+	// Offline dispatch exit-code contract (zero network)
+	os.setenv('HORNERO_CURL_BIN', '/nonexistent-curl-hornero-test', true)
+	defer {
+		os.unsetenv('HORNERO_CURL_BIN')
+	}
+	assert dispatch(['horneroctl', '--quiet', 'wallpaper', 'discover']) == 2
+	assert dispatch(['horneroctl', '--quiet', 'wallpaper', 'discover', 'forest', '--source', 'bogus']) == 2
+	assert dispatch(['horneroctl', '--quiet', 'wallpaper', 'discover', 'forest', '--color', 'ff5500']) == 2
+	assert dispatch(['horneroctl', '--json', 'wallpaper', 'discover', 'forest', '--dry-run']) == 0
+	assert dispatch(['horneroctl', '--quiet', 'wallpaper', 'set', '', '--dry-run']) == 2
+	assert dispatch(['horneroctl', '--quiet', 'wallpaper', 'download']) == 2
+	assert dispatch(['horneroctl', '--quiet', 'wallpaper', 'download',
+		'http://upload.wikimedia.org/a.jpg', '--yes']) == 1
+	assert dispatch(['horneroctl', '--quiet', 'wallpaper', 'download', 'https://evil.com/wall.jpg',
+		'--yes']) == 1
+	assert dispatch(['horneroctl', '--quiet', 'wallpaper', 'download',
+		'https://w.wallhaven.cc/full/8o/wallhaven-8o29wy.jpg', '--name', '../escape', '--dry-run']) == 1
+	assert dispatch(['horneroctl', '--quiet', 'wallpaper', 'download',
+		'https://w.wallhaven.cc/full/8o/wallhaven-8o29wy.jpg', '--dest', '/tmp/hx-wp-dest']) == 1
+	assert dispatch(['horneroctl', '--json', 'wallpaper', 'download',
+		'https://w.wallhaven.cc/full/8o/wallhaven-8o29wy.jpg', '--dest', '/tmp/hx-wp-dest', '--dry-run']) == 0
+}
