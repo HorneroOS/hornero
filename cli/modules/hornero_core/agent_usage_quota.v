@@ -138,7 +138,12 @@ fn agent_usage_quota_cache_is_v2(raw string) (string, i64, bool) {
 	}
 	root := agent_usage_map(decoded)
 	cv := root['cacheVersion'] or { return '', 0, false }
-	if cv !is i64 && cv !is int {
+	// json2 decodes JSON numbers as f64; a string "2" must not pass
+	// (Any.i64() would happily parse it), so require a numeric type.
+	if cv !is f64 && cv !is i64 && cv !is int {
+		return '', 0, false
+	}
+	if cv is f64 && cv != i64(cv) {
 		return '', 0, false
 	}
 	if agent_usage_i64(root, 'cacheVersion') != agent_usage_quota_cache_schema_version {
