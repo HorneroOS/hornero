@@ -29,12 +29,13 @@ components:
   config:
     repo: https://github.com/HorneroOS/config
     ref: main
-    sha: 8715c1af4ed52ead9d21f96ae14a10429e875a8e
+    sha: 60e6b242176709fbd357578ca91316885512a581
     status: pinned
-    subject: "feat(appearance): dynamic Signal re-render for mango/sway/scroll/miracle/labwc (#208)"
+    subject: "chore(shell): resync shell.default.json after workspace Morph face (#209)"
     notes: >-
-      Live HorneroOS/config main verified by ls-remote on 2026-12-01;
-      packaged on AUR as hornero-config 0.11.0-1.
+      Live HorneroOS/config main verified by ls-remote on 2026-12-01
+      (includes #208 Signal re-render packaged as hornero-config
+      0.11.0-1 plus the #209 factory-default resync, not yet tagged).
   horneroctl:
     repo: https://github.com/HorneroOS/hornero
     path: cli/
