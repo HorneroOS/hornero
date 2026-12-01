@@ -1069,15 +1069,113 @@ pub fn parse_welcome(args []string) !WelcomeCmdOptions {
 
 pub fn parse_compositor_cmd(args []string) !string {
 	if args.len == 0 {
-		return error('expected detect.\nExample: horneroctl compositor detect --json')
+		return error('expected detect or rules.\nExample: horneroctl compositor detect --json')
 	}
-	if args[0] != 'detect' {
-		return error('unknown compositor subcommand: ${args[0]}.\nExample: horneroctl compositor detect --json')
+	if args[0] == 'detect' {
+		for a in args[1..] {
+			return error('unexpected argument for compositor detect: ${a}.\nExample: horneroctl compositor detect --json')
+		}
+		return 'detect'
 	}
-	for a in args[1..] {
-		return error('unexpected argument for compositor detect: ${a}.\nExample: horneroctl compositor detect --json')
+	if args[0] == 'rules' {
+		_ := parse_compositor_rules_cmd(args[1..])!
+		return 'rules'
 	}
-	return 'detect'
+	return error('unknown compositor subcommand: ${args[0]}.\nExample: horneroctl compositor detect --json')
+}
+
+pub struct CompositorRulesCmdOptions {
+pub:
+	action     string
+	compositor string
+	file       string
+	matcher    string
+	effect     string
+	index      int = -1
+	dry_run    bool
+	yes        bool
+}
+
+pub fn parse_compositor_rules_cmd(args []string) !CompositorRulesCmdOptions {
+	if args.len == 0 {
+		return error('expected list, add or remove.\nExample: horneroctl compositor rules list --compositor niri')
+	}
+	action := args[0]
+	if action !in ['list', 'add', 'remove'] {
+		return error('unknown rules action: ${action}.\nExample: horneroctl compositor rules list --compositor niri')
+	}
+	mut compositor := ''
+	mut file := ''
+	mut matcher := ''
+	mut effect := ''
+	mut index := -1
+	mut dry_run := false
+	mut yes := false
+	mut i := 1
+	for i < args.len {
+		a := args[i]
+		if a == '--dry-run' {
+			dry_run = true
+			i++
+			continue
+		}
+		if a == '--yes' {
+			yes = true
+			i++
+			continue
+		}
+		if a == '--compositor' || a.starts_with('--compositor=') {
+			v, ni := hw_take_value(args, i, 'compositor', 'horneroctl compositor rules list --compositor niri')!
+			compositor = v
+			i = ni
+			continue
+		}
+		if a == '--file' || a.starts_with('--file=') {
+			v, ni := hw_take_value(args, i, 'file', 'horneroctl compositor rules list --file /path/config')!
+			file = v
+			i = ni
+			continue
+		}
+		if a == '--match' || a.starts_with('--match=') {
+			v, ni := hw_take_value(args, i, 'match', 'horneroctl compositor rules add --match app-id="x" --effect open-floating=true')!
+			matcher = v
+			i = ni
+			continue
+		}
+		if a == '--effect' || a.starts_with('--effect=') {
+			v, ni := hw_take_value(args, i, 'effect', 'horneroctl compositor rules add --match app-id="x" --effect open-floating=true')!
+			effect = v
+			i = ni
+			continue
+		}
+		if a == '--index' || a.starts_with('--index=') {
+			v, ni := hw_take_value(args, i, 'index', 'horneroctl compositor rules remove --index 0')!
+			index = v.int()
+			i = ni
+			continue
+		}
+		if a.starts_with('-') {
+			return error('unknown flag for compositor rules: ${a}.\nExample: horneroctl compositor rules list --compositor niri --json')
+		}
+		return error('unexpected argument for compositor rules: ${a}.\nExample: horneroctl compositor rules list --compositor niri')
+	}
+	if compositor.len == 0 {
+		// default to detected backend name is resolved in dispatch via core default; require explicit for safety in add/remove
+		compositor = 'niri'
+	}
+	if dry_run && yes {
+		return error('cannot combine --dry-run and --yes.\nExample: horneroctl compositor rules add --compositor niri --match x --effect y --dry-run')
+	}
+	return CompositorRulesCmdOptions{
+		action:     action
+		compositor: compositor
+		file:       file
+		matcher:    matcher
+		effect:     effect
+		index:      index
+		dry_run:    dry_run
+		yes:        yes
+	}
 }
 
 pub fn parse_doctor_cmd(args []string) !hornero_core.DoctorOptions {

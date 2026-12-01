@@ -1994,8 +1994,31 @@ fn run_config_gui(args []string, mode hornero_core.RenderMode) int {
 }
 
 fn run_compositor_cmd(args []string, mode hornero_core.RenderMode) int {
-	_ := parse_compositor_cmd(args) or {
+	leaf := parse_compositor_cmd(args) or {
 		return render_error(hornero_core.err_usage('compositor.usage', err.msg()), mode)
+	}
+	if leaf == 'rules' {
+		opts := parse_compositor_rules_cmd(args[1..]) or {
+			return render_error(hornero_core.err_usage('compositor.usage', err.msg()), mode)
+		}
+		// No explicit --compositor: use detected backend when known.
+		mut comp := opts.compositor
+		if args.len < 2 || !args.join(' ').contains('--compositor') {
+			det := hornero_core.detect_compositor_detailed()
+			if det.kind != .unknown {
+				comp = det.backend()
+			}
+		}
+		return render(hornero_core.compositor_rules_result(hornero_core.CompositorRulesOptions{
+			action:     opts.action
+			compositor: comp
+			file:       opts.file
+			matcher:    opts.matcher
+			effect:     opts.effect
+			index:      opts.index
+			dry_run:    opts.dry_run
+			yes:        opts.yes
+		}), mode)
 	}
 	return render(hornero_core.compositor_detect_result(), mode)
 }
@@ -2541,6 +2564,9 @@ fn run_hardware_keyboard(args []string, mode hornero_core.RenderMode) int {
 	opts := parse_hardware_keyboard(args) or {
 		return render_error(hornero_core.err_usage('hardware.keyboard.usage', err.msg()),
 			mode)
+	}
+	if opts.leaf == 'keymap' {
+		return render(hornero_core.keyboard_keymap_result(), mode)
 	}
 	if opts.leaf == 'settings' {
 		return render(hornero_core.keyboard_settings_report(hornero_core.KeyboardSettingsOptions{
