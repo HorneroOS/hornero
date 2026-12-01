@@ -233,8 +233,16 @@ fn test_crash_mid_apply_restores_every_file() {
 	os.mkdir_all(os.join_path(root, 'config', 'kitty')) or { panic(err) }
 	assert chromatic_apply(cx_opts('balanced'), cx_backends()).ok
 	before := cx_tree()
-	// Fail at a middle replace, and at the very last one (shell.json).
-	for step in ['1', '4', '9', '10', '11'] {
+	// Core replaces (scheme, hyprland, hyprlock) and the final shell.json
+	// replace still restore every file on failure.
+	prev := chromatic_preview(ChromaticOptions{
+		...cx_opts('balanced')
+		verb: 'preview'
+	})
+	assert prev.ok, prev.message
+	would := (cx_doc(prev)['wouldWrite'] or { panic('wouldWrite') }).as_array()
+	last_step := '${would.len + 1}'
+	for step in ['1', '2', '3', last_step] {
 		os.setenv('HORNERO_CHROMATIC_FAIL_RENAME', step, true)
 		r := chromatic_apply(cx_opts('vibrant'), cx_backends())
 		assert !r.ok, 'step ${step}'
@@ -242,6 +250,16 @@ fn test_crash_mid_apply_restores_every_file() {
 		assert r.message.contains('previous state restored')
 		assert cx_tree() == before, 'tree changed after failure at ${step}'
 	}
+	// An optional adapter replace (step 4, alacritty) degrades to a warning:
+	// the palette still applies and the adapter file keeps its old content.
+	alacritty_out := os.join_path(root, 'config', 'alacritty', 'hornero-colors.toml')
+	alacritty_before := os.read_file(alacritty_out) or { '' }
+	os.setenv('HORNERO_CHROMATIC_FAIL_RENAME', '4', true)
+	opt := chromatic_apply(cx_opts('vibrant'), cx_backends())
+	assert opt.ok, opt.message
+	opt_warnings := (cx_doc(opt)['warnings'] or { panic('warnings') }).as_array().map(it.str())
+	assert opt_warnings.any(it.contains('optional output skipped')), opt_warnings.str()
+	assert (os.read_file(alacritty_out) or { '' }) == alacritty_before
 	os.unsetenv('HORNERO_CHROMATIC_FAIL_RENAME')
 	assert chromatic_apply(cx_opts('vibrant'), cx_backends()).ok
 }
@@ -662,6 +680,131 @@ fn test_history_and_doctor_and_variants_and_analyze() {
 	os.setenv('HORNERO_CHROMATIC_BIN', '/nonexistent', true)
 	d2 := chromatic_doctor(ChromaticOptions{})
 	assert d2.ok && d2.message.contains('optional')
+}
+
+fn test_template_override_for_alacritty_and_ghostty_deduplicates_plan() {
+	root := cx_setup()
+	defer { cx_teardown() }
+	alacritty_dir := os.join_path(root, 'config', 'alacritty')
+	ghostty_dir := os.join_path(root, 'config', 'ghostty', 'themes')
+	os.mkdir_all(alacritty_dir) or { panic(err) }
+	os.mkdir_all(ghostty_dir) or { panic(err) }
+	tdir := user_template_dir()
+	os.mkdir_all(tdir) or { panic(err) }
+	os.write_file(os.join_path(tdir, 'alacritty.json'), '{"schemaVersion":1,"name":"alacritty","template":"alacritty.tmpl","output":"\${XDG_CONFIG_HOME}/alacritty/hornero-colors.toml","when":"chromatic","requires":"\${XDG_CONFIG_HOME}/alacritty"}') or {
+		panic(err)
+	}
+	os.write_file(os.join_path(tdir, 'alacritty.tmpl'), '# custom-alacritty {{ base }}\n') or {
+		panic(err)
+	}
+	os.write_file(os.join_path(tdir, 'ghostty.json'), '{"schemaVersion":1,"name":"ghostty","template":"ghostty.tmpl","output":"\${XDG_CONFIG_HOME}/ghostty/themes/Hornero Dynamic","when":"chromatic","requires":"\${XDG_CONFIG_HOME}/ghostty"}') or {
+		panic(err)
+	}
+	os.write_file(os.join_path(tdir, 'ghostty.tmpl'), '# custom-ghostty {{ ink }}\n') or {
+		panic(err)
+	}
+	prev := chromatic_preview(ChromaticOptions{
+		...cx_opts('balanced')
+		verb: 'preview'
+	})
+	assert prev.ok, prev.message
+	would := (cx_doc(prev)['wouldWrite'] or { panic('wouldWrite') }).as_array().map(it.str())
+	mut seen := map[string]bool{}
+	for p in would {
+		assert p !in seen, 'duplicate path in plan: ${p}'
+		seen[p] = true
+	}
+	r := chromatic_apply(cx_opts('balanced'), cx_backends())
+	assert r.ok, r.message
+	alacritty_out := os.join_path(alacritty_dir, 'hornero-colors.toml')
+	ghostty_out := os.join_path(ghostty_dir, 'Hornero Dynamic')
+	assert (os.read_file(alacritty_out) or { '' }).starts_with('# custom-alacritty ')
+	assert (os.read_file(ghostty_out) or { '' }).starts_with('# custom-ghostty ')
+	for entry in os.ls(alacritty_dir) or { []string{} } {
+		assert !entry.ends_with('.tmp'), 'leftover temp in alacritty: ${entry}'
+	}
+	for entry in os.ls(ghostty_dir) or { []string{} } {
+		assert !entry.ends_with('.tmp'), 'leftover temp in ghostty: ${entry}'
+	}
+}
+
+fn test_atomic_replace_handles_broken_symlink_empty_dir_and_stale_tmp() {
+	root := cx_setup()
+	defer { cx_teardown() }
+	alacritty_dir := os.join_path(root, 'config', 'alacritty')
+	ghostty_dir := os.join_path(root, 'config', 'ghostty', 'themes')
+	os.mkdir_all(alacritty_dir) or { panic(err) }
+	alacritty_out := os.join_path(alacritty_dir, 'hornero-colors.toml')
+	ghostty_out := os.join_path(ghostty_dir, 'Hornero Dynamic')
+	os.symlink('/nonexistent/broken-target', alacritty_out) or { panic(err) }
+	os.mkdir_all(ghostty_out) or { panic(err) }
+	stale_tmp := os.join_path(alacritty_dir, '.hornero-colors.toml.chromatic.999999.tmp')
+	os.write_file(stale_tmp, 'stale') or { panic(err) }
+	r := chromatic_apply(cx_opts('balanced'), cx_backends())
+	assert r.ok, r.message
+	assert os.is_file(alacritty_out) && !os.is_link(alacritty_out)
+	assert os.is_file(ghostty_out) && !os.is_dir(ghostty_out)
+	assert !os.exists(stale_tmp)
+}
+
+fn test_optional_adapter_failure_degrades_gracefully_without_orphans() {
+	root := cx_setup()
+	defer { cx_teardown() }
+	alacritty_dir := os.join_path(root, 'config', 'alacritty')
+	alacritty_out := os.join_path(alacritty_dir, 'hornero-colors.toml')
+	os.mkdir_all(alacritty_out) or { panic(err) }
+	keep := os.join_path(alacritty_out, 'keep.txt')
+	os.write_file(keep, 'user-owned') or { panic(err) }
+	r := chromatic_apply(cx_opts('balanced'), cx_backends())
+	assert r.ok, r.message
+	assert jget(cx_scheme(), 'id') == 'hornero-chromatic'
+	assert jget(jmap(cx_shell(), 'appearance'), 'theme') == 'hornero-chromatic'
+	assert (os.read_file(keep) or { '' }) == 'user-owned'
+	warnings := (cx_doc(r)['warnings'] or { panic('warnings') }).as_array().map(it.str())
+	assert warnings.any(it.contains('optional output skipped') && it.contains('hornero-colors.toml')), warnings.str()
+	for entry in os.ls(alacritty_dir) or { []string{} } {
+		assert !entry.ends_with('.tmp'), 'leftover temp in alacritty: ${entry}'
+	}
+}
+
+fn test_core_failure_restores_previous_state_with_period() {
+	cx_setup()
+	defer { cx_teardown() }
+	assert chromatic_apply(cx_opts('balanced'), cx_backends()).ok
+	before := cx_tree()
+	os.setenv('HORNERO_CHROMATIC_FAIL_RENAME', '1', true)
+	r := chromatic_apply(cx_opts('vibrant'), cx_backends())
+	os.unsetenv('HORNERO_CHROMATIC_FAIL_RENAME')
+	assert !r.ok
+	assert r.code == 'chromatic.write-failed'
+	assert r.message.ends_with('previous state restored.'), r.message
+	assert cx_tree() == before
+}
+
+fn test_templates_render_deduplicates_duplicate_outputs() {
+	root := cx_setup()
+	defer { cx_teardown() }
+	tdir := user_template_dir()
+	os.mkdir_all(tdir) or { panic(err) }
+	os.write_file(os.join_path(tdir, 'a-one.json'), '{"schemaVersion":1,"name":"a-one","template":"one.tmpl","output":"\${XDG_CONFIG_HOME}/shared/theme.txt","when":"chromatic"}') or {
+		panic(err)
+	}
+	os.write_file(os.join_path(tdir, 'one.tmpl'), 'one {{ base }}\n') or { panic(err) }
+	os.write_file(os.join_path(tdir, 'b-two.json'), '{"schemaVersion":1,"name":"b-two","template":"two.tmpl","output":"\${XDG_CONFIG_HOME}/shared/theme.txt","when":"chromatic"}') or {
+		panic(err)
+	}
+	os.write_file(os.join_path(tdir, 'two.tmpl'), 'two {{ ink }}\n') or { panic(err) }
+	r := chromatic_templates_render(ChromaticOptions{
+		verb: 'render'
+		all:  true
+		yes:  true
+	})
+	assert r.ok, r.message
+	out := os.join_path(root, 'config', 'shared', 'theme.txt')
+	assert (os.read_file(out) or { '' }).starts_with('two ')
+	for entry in os.ls(os.dir(out)) or { []string{} } {
+		assert !entry.ends_with('.tmp'), 'leftover temp: ${entry}'
+	}
 }
 
 fn test_real_home_is_never_used() {

@@ -101,7 +101,7 @@ fn finish_apply(g Generated, plan []PlannedWrite, patch ShellPatch, reason strin
 	mut lk := acquire_appearance_lock() or {
 		return chromatic_fail('chromatic.locked', err.msg())
 	}
-	snap := commit_locked(plan, patch, reason) or {
+	snap := commit_locked(plan, patch, reason, mut warnings) or {
 		lk.release()
 		return chromatic_fail_from(err.msg())
 	}
@@ -245,6 +245,8 @@ pub fn chromatic_rollback(o ChromaticOptions, deps ChromaticBackends) ChromaticR
 			ordered << k
 		}
 	}
+	out_paths := signal_output_paths()
+	core_paths := [out_paths.scheme, out_paths.hyprland_lua, out_paths.hyprlock_conf]
 	for path in ordered {
 		jail_expanded(path, path, true) or {
 			return chromatic_fail('chromatic.state-corrupt', 'snapshot ${entry.number:04} names a path outside the XDG directories: ${err.msg()}')
@@ -252,13 +254,15 @@ pub fn chromatic_rollback(o ChromaticOptions, deps ChromaticBackends) ChromaticR
 		content := files[path] or { json2.Any(json2.Null{}) }
 		if content is json2.Null {
 			plan << PlannedWrite{
-				path:   path
-				remove: true
+				path:     path
+				remove:   true
+				optional: path !in core_paths
 			}
 		} else {
 			plan << PlannedWrite{
-				path:    path
-				content: content.str()
+				path:     path
+				content:  content.str()
+				optional: path !in core_paths
 			}
 		}
 	}
@@ -284,12 +288,12 @@ pub fn chromatic_rollback(o ChromaticOptions, deps ChromaticBackends) ChromaticR
 	mut lk := acquire_appearance_lock() or {
 		return chromatic_fail('chromatic.locked', err.msg())
 	}
-	snap := commit_locked(plan, patch, 'rollback') or {
+	mut warnings := []string{}
+	snap := commit_locked(plan, patch, 'rollback', mut warnings) or {
 		lk.release()
 		return chromatic_fail_from(err.msg())
 	}
 	lk.release()
-	mut warnings := []string{}
 	restored := jmap(entry.doc, 'scheme')
 	mut theme_id := jget(entry.doc, 'themeId')
 	if restored.len > 0 {
@@ -353,7 +357,9 @@ pub fn chromatic_off(o ChromaticOptions, deps ChromaticBackends) ChromaticReply 
 		out.btop_theme, out.cava_theme]
 	for m in list_template_manifests().manifests {
 		if p := jail_output(m.output) {
-			tracked << p
+			if p !in tracked {
+				tracked << p
+			}
 		}
 	}
 	snap := write_snapshot(tracked, 'off') or {

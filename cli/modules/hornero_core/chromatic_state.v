@@ -122,8 +122,8 @@ fn mark_chromatic_inactive(snapshot int) {
 
 // --- snapshot ----------------------------------------------------------------------
 
-fn temp_path_for(path string) string {
-	return os.join_path(os.dir(path), '.${os.file_name(path)}.chromatic.${os.getpid()}.tmp')
+fn temp_path_for(path string, index int) string {
+	return os.join_path(os.dir(path), '.${os.file_name(path)}.chromatic.${os.getpid()}.${index}.tmp')
 }
 
 fn json_or_null(raw string, present bool) json2.Any {
@@ -209,10 +209,11 @@ fn restore_previous(path string, prev string, existed bool) {
 
 // commit_locked performs the transaction; the caller holds the appearance
 // lock. Order: validate shell.json -> snapshot -> temp files (fsynced) ->
-// rename in plan order (scheme first) -> shell.json last. Any failure
-// restores every file already replaced and removes the new snapshot.
+// rename in plan order (scheme first) -> shell.json last. Optional third-party
+// outputs degrade to structured warnings on filesystem errors; any failure on a
+// core output restores every file already replaced and removes the new snapshot.
 // HORNERO_CHROMATIC_FAIL_RENAME=N fails the Nth replace (1-based) for tests.
-fn commit_locked(plan []PlannedWrite, patch ShellPatch, reason string) !int {
+fn commit_locked(plan []PlannedWrite, patch ShellPatch, reason string, mut warnings []string) !int {
 	shell_path := shell_config_file(resolve_paths())
 	shell_new := patched_shell_json(patch)!
 	shell_existed := os.is_file(shell_path)
@@ -221,7 +222,9 @@ fn commit_locked(plan []PlannedWrite, patch ShellPatch, reason string) !int {
 	mut existed := map[string]bool{}
 	mut paths := []string{}
 	for w in plan {
-		paths << w.path
+		if w.path !in paths {
+			paths << w.path
+		}
 		if os.is_file(w.path) {
 			prev[w.path] = os.read_file(w.path) or { '' }
 			existed[w.path] = true
@@ -234,25 +237,40 @@ fn commit_locked(plan []PlannedWrite, patch ShellPatch, reason string) !int {
 			os.rm(t) or {}
 		}
 	}
-	for w in plan {
+	mut staged := map[int]string{}
+	mut skipped := map[int]bool{}
+	for idx, w in plan {
 		if w.remove {
 			continue
 		}
+		cleanup_stale_chromatic_temps(w.path)
 		os.mkdir_all(os.dir(w.path)) or {
+			if w.optional {
+				warnings << 'optional output skipped (${w.path}): cannot create ${os.dir(w.path)}: ${err.msg()}'
+				skipped[idx] = true
+				continue
+			}
 			cleanup(temps)
 			os.rm(os.join_path(chromatic_history_dir(), snapshot_name(number))) or {}
 			return error(cfail('chromatic.write-failed', 'cannot create ${os.dir(w.path)}: ${err.msg()}'))
 		}
-		tmp := temp_path_for(w.path)
+		tmp := temp_path_for(w.path, idx)
 		write_file_synced(tmp, w.content) or {
-			cleanup(temps)
 			os.rm(tmp) or {}
+			if w.optional {
+				warnings << 'optional output skipped (${w.path}): ${err.msg()}'
+				skipped[idx] = true
+				continue
+			}
+			cleanup(temps)
 			os.rm(os.join_path(chromatic_history_dir(), snapshot_name(number))) or {}
 			return error(cfail('chromatic.write-failed', err.msg()))
 		}
+		staged[idx] = tmp
 		temps << tmp
 	}
-	shell_tmp := temp_path_for(shell_path)
+	cleanup_stale_chromatic_temps(shell_path)
+	shell_tmp := temp_path_for(shell_path, plan.len)
 	os.mkdir_all(os.dir(shell_path)) or {}
 	write_file_synced(shell_tmp, shell_new) or {
 		cleanup(temps)
@@ -265,21 +283,48 @@ fn commit_locked(plan []PlannedWrite, patch ShellPatch, reason string) !int {
 	mut done := []string{}
 	mut step := 0
 	mut failure := ''
-	for w in plan {
+	for idx, w in plan {
 		step++
 		if fail_at == step {
+			if w.optional {
+				if tmp := staged[idx] {
+					os.rm(tmp) or {}
+				}
+				warnings << 'optional output skipped (${w.path}): injected failure at replace ${step}'
+				continue
+			}
 			failure = 'injected failure at replace ${step} (${w.path})'
 			break
 		}
+		if skipped[idx] {
+			continue
+		}
 		if w.remove {
-			os.rm(w.path) or {}
+			os.rm(w.path) or {
+				if os.exists(w.path) || os.is_link(w.path) {
+					if w.optional {
+						warnings << 'optional output skipped (${w.path}): cannot remove ${w.path}: ${err.msg()}'
+						continue
+					}
+					failure = 'cannot remove ${w.path}: ${err.msg()}'
+					break
+				}
+			}
 		} else {
-			os.rename(temp_path_for(w.path), w.path) or {
-				failure = 'cannot replace ${w.path}: ${err.msg()}'
+			tmp := staged[idx] or { '' }
+			replace_file_atomic(tmp, w.path) or {
+				os.rm(tmp) or {}
+				if w.optional {
+					warnings << 'optional output skipped (${w.path}): ${err.msg()}'
+					continue
+				}
+				failure = err.msg()
 				break
 			}
 		}
-		done << w.path
+		if w.path !in done {
+			done << w.path
+		}
 	}
 	mut shell_done := false
 	if failure.len == 0 {
@@ -287,8 +332,8 @@ fn commit_locked(plan []PlannedWrite, patch ShellPatch, reason string) !int {
 		if fail_at == step {
 			failure = 'injected failure at replace ${step} (${shell_path})'
 		} else {
-			os.rename(shell_tmp, shell_path) or {
-				failure = 'cannot replace ${shell_path}: ${err.msg()}'
+			replace_file_atomic(shell_tmp, shell_path) or {
+				failure = err.msg()
 			}
 			shell_done = failure.len == 0
 		}
@@ -302,8 +347,9 @@ fn commit_locked(plan []PlannedWrite, patch ShellPatch, reason string) !int {
 		}
 		cleanup(temps)
 		os.rm(os.join_path(chromatic_history_dir(), snapshot_name(number))) or {}
-		return error(cfail('chromatic.write-failed', '${failure}; previous state restored'))
+		return error(cfail('chromatic.write-failed', '${failure}; previous state restored.'))
 	}
+	cleanup(temps)
 	return number
 }
 

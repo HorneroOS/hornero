@@ -207,14 +207,15 @@ pub fn signal_scheme_json(t SignalTheme) string {
 // temp file plus rename, so readers never observe a partial file.
 pub fn write_file_atomic(path string, content string) ! {
 	os.mkdir_all(os.dir(path)) or { return error('cannot create ${os.dir(path)}: ${err.msg()}') }
+	cleanup_stale_chromatic_temps(path)
 	tmp := os.join_path(os.dir(path), '.${os.file_name(path)}.tmp.${os.getpid()}')
 	os.write_file(tmp, content) or {
 		os.rm(tmp) or {}
 		return error('cannot write ${tmp}: ${err.msg()}')
 	}
-	os.rename(tmp, path) or {
+	replace_file_atomic(tmp, path) or {
 		os.rm(tmp) or {}
-		return error('cannot replace ${path}: ${err.msg()}')
+		return err
 	}
 }
 

@@ -235,10 +235,10 @@ pub fn chromatic_templates_render(o ChromaticOptions) ChromaticReply {
 		text := render_template(res.text, theme, '${m.name}/${m.template}') or {
 			return chromatic_fail('chromatic.template-invalid', err.msg())
 		}
-		plan << PlannedWrite{
+		upsert_planned_write(mut plan, PlannedWrite{
 			path:    res.output
 			content: text
-		}
+		})
 	}
 	if plan.len == 0 {
 		return chromatic_fail('chromatic.template-invalid', 'no template selected.\nExample: horneroctl appearance chromatic templates render --all --dry-run')
@@ -255,7 +255,8 @@ pub fn chromatic_templates_render(o ChromaticOptions) ChromaticReply {
 	mut lk := acquire_appearance_lock() or {
 		return chromatic_fail('chromatic.locked', err.msg())
 	}
-	snap := commit_locked(plan, ShellPatch{}, 'templates') or {
+	mut warnings := []string{}
+	snap := commit_locked(plan, ShellPatch{}, 'templates', mut warnings) or {
 		lk.release()
 		return chromatic_fail_from(err.msg())
 	}
@@ -263,6 +264,7 @@ pub fn chromatic_templates_render(o ChromaticOptions) ChromaticReply {
 	return chromatic_ok('rendered ${plan.len} templates; snapshot ${snap:04}.', {
 		'outputs':  jstrs(paths_of(plan))
 		'snapshot': jstr('${snap:04}')
+		'warnings': jstrs(warnings)
 	})
 }
 
