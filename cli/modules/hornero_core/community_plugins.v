@@ -160,12 +160,32 @@ fn community_plugin_cap_list(caps json2.Any, key string) []string {
 	return out
 }
 
-fn community_plugin_capabilities_escalated(baseline json2.Any, current json2.Any) bool {
-	if baseline !is map[string]json2.Any {
+fn community_plugin_has_privileged_capabilities(caps json2.Any) bool {
+	if caps !is map[string]json2.Any {
 		return false
 	}
+	for key in ['processCommands', 'networkHosts', 'actions', 'providers'] {
+		if community_plugin_cap_list(caps, key).len > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+fn community_plugin_normalize_caps(caps json2.Any) json2.Any {
+	is_map := caps is map[string]json2.Any
+	if is_map {
+		return caps
+	}
+	return json2.Any(map[string]json2.Any{})
+}
+
+fn community_plugin_capabilities_escalated(baseline json2.Any, current json2.Any) bool {
 	if current !is map[string]json2.Any {
 		return false
+	}
+	if baseline !is map[string]json2.Any {
+		return community_plugin_has_privileged_capabilities(current)
 	}
 	for key in ['processCommands', 'networkHosts', 'actions', 'providers'] {
 		allowed := community_plugin_cap_list(baseline, key)
@@ -1012,10 +1032,47 @@ fn community_plugin_load_receipts(receipts_dir string) map[string]CommunityPlugi
 	return out
 }
 
+fn community_plugin_local_catalog_entries() map[string]PluginCatalogEntry {
+	mut entries := map[string]PluginCatalogEntry{}
+	if bundled := find_bundled_catalog() {
+		if bundled.signature_error.len == 0 && bundled.signature_verified {
+			for id, entry in bundled.entries {
+				entries[id] = entry
+			}
+		}
+	}
+	cache_catalog := os.join_path(resolve_paths().cache_dir, 'hornero', 'plugins', 'catalog.json')
+	if !os.is_link(cache_catalog) && community_plugin_symlink_component(cache_catalog).len == 0
+		&& os.is_file(cache_catalog)
+		&& os.file_size(cache_catalog) <= u64(plugin_bundled_catalog_max_bytes) {
+		raw := os.read_file(cache_catalog) or { '' }
+		for entry in plugin_catalog_entries(raw) {
+			if entry.id.len > 0 {
+				entries[entry.id] = entry
+			}
+		}
+	}
+	url_override := os.getenv('HORNERO_PLUGINS_CATALOG_URL')
+	if url_override.len > 0 && os.is_dir(url_override) && !os.is_link(url_override) {
+		cat_path := os.join_path(url_override, 'catalog.json')
+		if !os.is_link(cat_path) && os.is_file(cat_path)
+			&& os.file_size(cat_path) <= u64(plugin_bundled_catalog_max_bytes) {
+			raw := os.read_file(cat_path) or { '' }
+			for entry in plugin_catalog_entries(raw) {
+				if entry.id.len > 0 {
+					entries[entry.id] = entry
+				}
+			}
+		}
+	}
+	return entries
+}
+
 fn community_plugin_list_entries() []CommunityPluginListEntry {
 	root, receipts_dir := community_plugin_roots()
 	receipts := community_plugin_load_receipts(receipts_dir)
 	sys_plugins := discover_system_plugins()
+	catalog_entries := community_plugin_local_catalog_entries()
 	mut all_ids := []string{}
 	for id, _ in receipts {
 		all_ids << id
@@ -1065,6 +1122,12 @@ fn community_plugin_list_entries() []CommunityPluginListEntry {
 					&& (auth_sha == sys.payload_sha256
 						|| (trust == 'official' && auth_sha.len > 0))
 				enabled := decision == 'enabled' && authorized && !reauth_required
+				mut update_available := false
+				if decision != 'removed' && id in catalog_entries {
+					cat := catalog_entries[id]
+					update_available = cat.version != sys.version
+						|| (cat.sha256.len > 0 && sys.payload_sha256 != cat.sha256)
+				}
 				list_entries << CommunityPluginListEntry{
 					id:                    id
 					name:                  sys.name
@@ -1088,7 +1151,7 @@ fn community_plugin_list_entries() []CommunityPluginListEntry {
 					provenance:            sys.provenance
 					authorized:            authorized
 					user_decision:         decision
-					update_available:      false
+					update_available:      update_available
 					reauth_required:       reauth_required
 				}
 				continue
@@ -1096,10 +1159,14 @@ fn community_plugin_list_entries() []CommunityPluginListEntry {
 			// User-scoped plugin entry (with v1 backward compatibility).
 			trust := community_plugin_trust_state(record, user_payload)
 			caps := community_plugin_declared_capabilities(record, user_payload)
-			reauth_required := decision == 'enabled'
-				&& record.authorized_capabilities is map[string]json2.Any
-				&& community_plugin_capabilities_escalated(record.authorized_capabilities,
-					caps)
+			mut baseline_caps := record.catalog_capabilities
+			if record.authorized_capabilities is map[string]json2.Any {
+				baseline_caps = record.authorized_capabilities
+			}
+			has_user_baseline := record.schema_version >= 2
+				|| baseline_caps is map[string]json2.Any
+			reauth_required := decision == 'enabled' && has_user_baseline
+				&& community_plugin_capabilities_escalated(baseline_caps, caps)
 			provenance := if record.source == plugin_catalog_source {
 				'catalog-official'
 			} else if trust == 'signed' {
@@ -1115,13 +1182,21 @@ fn community_plugin_list_entries() []CommunityPluginListEntry {
 			}
 			authorized := has_user_payload && record.enabled && decision == 'enabled'
 				&& !reauth_required && trust in ['official', 'trusted', 'signed']
-				&& (auth_sha.len == 0 || auth_sha == cur_sha || trust == 'official')
+				&& auth_sha.len > 0 && (auth_sha == cur_sha || trust == 'official')
+			mut update_available := false
+			if has_user_payload && decision != 'removed' && record.source == plugin_catalog_source
+				&& id in catalog_entries {
+				cat := catalog_entries[id]
+				update_available = cat.version != record.version
+					|| (cat.sha256.len > 0 && record.catalog_sha256 != cat.sha256)
+			}
 			list_entries << CommunityPluginListEntry{
 				id:                    record.id
 				name:                  record.name
 				version:               record.version
 				installed:             has_user_payload
-				enabled:               record.enabled && has_user_payload && !reauth_required
+				enabled:               record.enabled && decision == 'enabled' && authorized
+					&& !reauth_required
 				trust:                 trust
 				source:                record.source
 				revision:              record.revision
@@ -1139,13 +1214,19 @@ fn community_plugin_list_entries() []CommunityPluginListEntry {
 				provenance:            provenance
 				authorized:            authorized
 				user_decision:         decision
-				update_available:      false
+				update_available:      update_available
 				reauth_required:       reauth_required
 			}
 			continue
 		}
 		if has_sys {
 			sys := sys_plugins[id]
+			mut update_available := false
+			if id in catalog_entries {
+				cat := catalog_entries[id]
+				update_available = cat.version != sys.version
+					|| (cat.sha256.len > 0 && sys.payload_sha256 != cat.sha256)
+			}
 			list_entries << CommunityPluginListEntry{
 				id:                    sys.id
 				name:                  sys.name
@@ -1165,7 +1246,7 @@ fn community_plugin_list_entries() []CommunityPluginListEntry {
 				provenance:            sys.provenance
 				authorized:            false
 				user_decision:         'unset'
-				update_available:      false
+				update_available:      update_available
 				reauth_required:       false
 			}
 		}
@@ -1238,25 +1319,26 @@ pub fn community_plugin_remove_report(opts CommunityPluginOptions) CommandResult
 		}
 		now_ms := time.now().unix_milli().str()
 		next_record := CommunityPluginReceipt{
-			schema_version:       plugin_receipt_schema_version
-			id:                   id
-			name:                 sys.name
-			version:              sys.version
-			source:               sys.source
-			revision:             sys.revision
-			installed_at:         if has_receipt && record.installed_at.len > 0 {
+			schema_version:          plugin_receipt_schema_version
+			id:                      id
+			name:                    sys.name
+			version:                 sys.version
+			source:                  sys.source
+			revision:                sys.revision
+			installed_at:            if has_receipt && record.installed_at.len > 0 {
 				record.installed_at
 			} else {
 				now_ms
 			}
-			enabled:              false
-			user_decision:        'removed'
-			authorized_sha256:    ''
-			install_scope:        'system'
-			catalog_sha256:       sys.catalog_sha256
-			catalog_capabilities: sys.capabilities
-			decision_source:      'cli'
-			decision_at:          now_ms
+			enabled:                 false
+			user_decision:           'removed'
+			authorized_sha256:       ''
+			install_scope:           'system'
+			authorized_capabilities: json2.Any(map[string]json2.Any{})
+			catalog_sha256:          sys.catalog_sha256
+			catalog_capabilities:    sys.capabilities
+			decision_source:         'cli'
+			decision_at:             now_ms
 		}
 		community_plugin_write_receipt(receipt, next_record) or {
 			return plugin_fail('plugin remove', 'io-failed', 'cannot save plugin receipt: ${err.msg()}')
@@ -1414,8 +1496,15 @@ fn community_plugin_set_enabled_report(opts CommunityPluginOptions, enable bool)
 			'unset'
 		}
 		target_decision := if enable { 'enabled' } else { 'disabled' }
-		if enable && record.enabled && current_decision == 'enabled'
-			&& community_plugin_effective_authorized_sha256(record) == sys.payload_sha256 {
+		mut baseline_caps := record.catalog_capabilities
+		if record.authorized_capabilities is map[string]json2.Any {
+			baseline_caps = record.authorized_capabilities
+		}
+		escalated := community_plugin_capabilities_escalated(baseline_caps, sys.capabilities)
+		auth_sha := community_plugin_effective_authorized_sha256(record)
+		if enable && record.enabled && current_decision == 'enabled' && !escalated
+			&& record.authorized_capabilities is map[string]json2.Any && auth_sha.len > 0
+			&& auth_sha == sys.payload_sha256 {
 			return ok_result('plugin enable', 'plugin ${id} is already enabled; nothing changed', {
 				'id':            id
 				'enabled':       'true'
@@ -1440,6 +1529,7 @@ fn community_plugin_set_enabled_report(opts CommunityPluginOptions, enable bool)
 			})
 		}
 		now_ms := time.now().unix_milli().str()
+		sys_caps := community_plugin_normalize_caps(sys.capabilities)
 		next_record := CommunityPluginReceipt{
 			schema_version:          plugin_receipt_schema_version
 			id:                      id
@@ -1455,12 +1545,12 @@ fn community_plugin_set_enabled_report(opts CommunityPluginOptions, enable bool)
 			enabled:                 enable
 			trusted_hash:            record.trusted_hash
 			catalog_sha256:          sys.catalog_sha256
-			catalog_capabilities:    sys.capabilities
+			catalog_capabilities:    sys_caps
 			user_decision:           target_decision
 			authorized_sha256:       if enable { sys.payload_sha256 } else { '' }
 			install_scope:           'system'
 			authorized_capabilities: if enable {
-				sys.capabilities
+				sys_caps
 			} else {
 				json2.Any(map[string]json2.Any{})
 			}
@@ -1511,13 +1601,31 @@ fn community_plugin_set_enabled_report(opts CommunityPluginOptions, enable bool)
 	}
 	target_decision := if enable { 'enabled' } else { 'disabled' }
 	current_decision := community_plugin_effective_decision(record)
-	if record.enabled == enable && current_decision == target_decision {
-		state := if enable { 'enabled' } else { 'disabled' }
-		return ok_result('plugin ${verb}', 'plugin ${id} is already ${state}; nothing changed', {
+	cur_hash := community_plugin_payload_hash(payload)
+	caps := community_plugin_declared_capabilities(record, payload)
+	mut baseline_caps := record.catalog_capabilities
+	if record.authorized_capabilities is map[string]json2.Any {
+		baseline_caps = record.authorized_capabilities
+	}
+	has_user_baseline := record.schema_version >= 2 || baseline_caps is map[string]json2.Any
+	escalated := has_user_baseline && community_plugin_capabilities_escalated(baseline_caps, caps)
+	auth_sha := community_plugin_effective_authorized_sha256(record)
+	if enable && record.enabled && current_decision == 'enabled' && !escalated
+		&& record.authorized_capabilities is map[string]json2.Any && auth_sha.len > 0
+		&& (auth_sha == cur_hash || community_plugin_trust_state(record, payload) == 'official') {
+		return ok_result('plugin enable', 'plugin ${id} is already enabled; nothing changed', {
 			'id':            id
-			'enabled':       enable.str()
+			'enabled':       'true'
 			'scope':         'user'
-			'user_decision': target_decision
+			'user_decision': 'enabled'
+		})
+	}
+	if !enable && current_decision == 'disabled' && !record.enabled {
+		return ok_result('plugin disable', 'plugin ${id} is already disabled; nothing changed', {
+			'id':            id
+			'enabled':       'false'
+			'scope':         'user'
+			'user_decision': 'disabled'
 		})
 	}
 	if opts.dry_run {
@@ -1527,8 +1635,6 @@ fn community_plugin_set_enabled_report(opts CommunityPluginOptions, enable bool)
 		})
 	}
 	now_ms := time.now().unix_milli().str()
-	cur_hash := community_plugin_payload_hash(payload)
-	caps := community_plugin_declared_capabilities(record, payload)
 	record.schema_version = plugin_receipt_schema_version
 	record.install_scope = 'user'
 	record.enabled = enable
@@ -1785,11 +1891,23 @@ pub fn community_plugin_trust_report(opts CommunityPluginOptions) CommandResult 
 		return plugin_fail('plugin trust', 'confirmation-required', 'refusing to record trust without --yes (preview with --dry-run).\nExample: horneroctl plugin trust ${id} --dry-run')
 	}
 	was_trusted := community_plugin_trust_state(record, payload) in ['official', 'trusted', 'signed']
+	caps := if has_user {
+		community_plugin_declared_capabilities(record, payload)
+	} else {
+		sys_plugins[id].capabilities
+	}
+	normalized_caps := community_plugin_normalize_caps(caps)
 	now_ms := time.now().unix_milli().str()
 	record.schema_version = plugin_receipt_schema_version
 	record.install_scope = if has_user { 'user' } else { 'system' }
 	record.trusted_hash = hash
 	record.authorized_sha256 = hash
+	record.authorized_capabilities = normalized_caps
+	if !has_user && has_sys {
+		sys := sys_plugins[id]
+		record.catalog_sha256 = sys.catalog_sha256
+		record.catalog_capabilities = normalized_caps
+	}
 	record.decision_source = 'cli'
 	record.decision_at = now_ms
 	// Trust records review of a specific payload; it is never an implicit
@@ -1922,6 +2040,9 @@ struct PluginCatalogInstallState {
 	enabled           bool
 	update_available  bool
 	source            string
+	user_decision     string
+	scope             string
+	reauth_required   bool
 }
 
 fn plugin_catalog_entry_json(entry PluginCatalogEntry, state string, rollback_available bool) json2.Any {
@@ -1956,6 +2077,15 @@ fn plugin_catalog_row_json(entry PluginCatalogEntry, state string, rollback_avai
 		'enabled':            json2.Any(local.enabled)
 		'update_available':   json2.Any(local.update_available)
 		'installed_source':   json2.Any(local.source)
+		'local':              json2.Any({
+			'installed_version': json2.Any(local.installed_version)
+			'enabled':           json2.Any(local.enabled)
+			'update_available':  json2.Any(local.update_available)
+			'source':            json2.Any(local.source)
+			'user_decision':     json2.Any(local.user_decision)
+			'scope':             json2.Any(local.scope)
+			'reauth_required':   json2.Any(local.reauth_required)
+		})
 	})
 }
 
@@ -2235,10 +2365,14 @@ pub fn community_plugin_catalog_report_with_options(opts CommunityPluginOptions)
 			if bundled.signature_error.len > 0 {
 				return plugin_fail('plugin catalog', 'catalogue-invalid', bundled.signature_error)
 			}
-			stage = bundled.root
-			revision = bundled.revision
-			catalog_source = 'bundled://${bundled.catalog_path}'
-			offline_bundled = true
+			if bundled.signature_verified {
+				stage = bundled.root
+				revision = bundled.revision
+				catalog_source = 'bundled://${bundled.catalog_path}'
+				offline_bundled = true
+			} else if force_offline {
+				return plugin_fail('plugin catalog', 'catalogue-invalid', 'bundled catalog.json is unsigned (missing catalog.json.minisig and trusted catalog public key)')
+			}
 		} else if force_offline {
 			return plugin_fail('plugin catalog', 'catalogue-unavailable', 'no local bundled plugin catalog found under system plugin directories')
 		}
@@ -2273,7 +2407,7 @@ pub fn community_plugin_catalog_report_with_options(opts CommunityPluginOptions)
 		has_sys := e.id in sys_plugins
 		user_payload := os.join_path(root, e.id)
 		has_user_payload := os.is_dir(user_payload) && !os.is_link(user_payload)
-		state := if has_receipt || has_sys { 'installed' } else { 'available' }
+		mut state := if has_receipt || has_sys { 'installed' } else { 'available' }
 		mut rollback_available := false
 		mut local := PluginCatalogInstallState{}
 		if has_receipt {
@@ -2281,24 +2415,107 @@ pub fn community_plugin_catalog_report_with_options(opts CommunityPluginOptions)
 			record := json2.decode[CommunityPluginReceipt](raw_receipt) or {
 				CommunityPluginReceipt{}
 			}
+			decision := community_plugin_effective_decision(record)
 			if has_user_payload || !has_sys {
-				rollback_available = community_plugin_rollback_available(record, e.id,
-					user_payload)
-				local = PluginCatalogInstallState{
-					installed_version: record.version
-					enabled:           record.enabled && has_user_payload
-					update_available:  record.source == plugin_catalog_source
-						&& (record.version != e.version || record.catalog_sha256 != e.sha256)
-					source:            record.source
+				eff_scope := if has_user_payload {
+					'user'
+				} else {
+					community_plugin_effective_scope(record)
+				}
+				if decision == 'removed' || (!has_user_payload && eff_scope == 'system') {
+					state = 'available'
+					local = PluginCatalogInstallState{
+						installed_version: ''
+						enabled:           false
+						update_available:  false
+						source:            record.source
+						user_decision:     decision
+						scope:             eff_scope
+						reauth_required:   false
+					}
+				} else if has_user_payload {
+					rollback_available = community_plugin_rollback_available(record, e.id,
+						user_payload)
+					trust := community_plugin_trust_state(record, user_payload)
+					caps := community_plugin_declared_capabilities(record, user_payload)
+					mut baseline_caps := record.catalog_capabilities
+					if record.authorized_capabilities is map[string]json2.Any {
+						baseline_caps = record.authorized_capabilities
+					}
+					has_user_baseline := record.schema_version >= 2
+						|| baseline_caps is map[string]json2.Any
+					reauth_required := decision == 'enabled' && has_user_baseline
+						&& community_plugin_capabilities_escalated(baseline_caps, caps)
+					auth_sha := community_plugin_effective_authorized_sha256(record)
+					cur_sha := community_plugin_payload_hash(user_payload)
+					authorized := record.enabled && decision == 'enabled' && !reauth_required
+						&& trust in ['official', 'trusted', 'signed'] && auth_sha.len > 0
+						&& (auth_sha == cur_sha || trust == 'official')
+					local = PluginCatalogInstallState{
+						installed_version: record.version
+						enabled:           record.enabled && decision == 'enabled' && authorized
+							&& !reauth_required
+						update_available:  record.source == plugin_catalog_source
+							&& (record.version != e.version
+								|| (e.sha256.len > 0 && record.catalog_sha256 != e.sha256))
+						source:            record.source
+						user_decision:     decision
+						scope:             'user'
+						reauth_required:   reauth_required
+					}
+				} else {
+					local = PluginCatalogInstallState{
+						installed_version: record.version
+						enabled:           false
+						update_available:  record.source == plugin_catalog_source
+							&& (record.version != e.version
+								|| (e.sha256.len > 0 && record.catalog_sha256 != e.sha256))
+						source:            record.source
+						user_decision:     decision
+						scope:             eff_scope
+						reauth_required:   false
+					}
 				}
 			} else if has_sys {
 				sys := sys_plugins[e.id]
-				decision := community_plugin_effective_decision(record)
-				local = PluginCatalogInstallState{
-					installed_version: sys.version
-					enabled:           decision == 'enabled' && record.enabled
-					update_available:  sys.version != e.version || sys.payload_sha256 != e.sha256
-					source:            sys.source
+				if decision == 'removed' {
+					state = 'available'
+					local = PluginCatalogInstallState{
+						installed_version: ''
+						enabled:           false
+						update_available:  false
+						source:            sys.source
+						user_decision:     'removed'
+						scope:             'system'
+						reauth_required:   false
+					}
+				} else {
+					mut trust := sys.trust
+					if trust != 'official' && record.trusted_hash.len > 0
+						&& sys.payload_sha256 == record.trusted_hash {
+						trust = 'trusted'
+					}
+					mut baseline_caps := record.catalog_capabilities
+					if record.authorized_capabilities is map[string]json2.Any {
+						baseline_caps = record.authorized_capabilities
+					}
+					reauth_required := decision == 'enabled'
+						&& community_plugin_capabilities_escalated(baseline_caps, sys.capabilities)
+					auth_sha := community_plugin_effective_authorized_sha256(record)
+					authorized := decision == 'enabled' && !reauth_required
+						&& trust in ['official', 'trusted', 'signed']
+						&& (auth_sha == sys.payload_sha256
+							|| (trust == 'official' && auth_sha.len > 0))
+					local = PluginCatalogInstallState{
+						installed_version: sys.version
+						enabled:           decision == 'enabled' && authorized && !reauth_required
+						update_available:  sys.version != e.version
+							|| (e.sha256.len > 0 && sys.payload_sha256 != e.sha256)
+						source:            sys.source
+						user_decision:     decision
+						scope:             'system'
+						reauth_required:   reauth_required
+					}
 				}
 			}
 		} else if has_sys {
@@ -2306,8 +2523,12 @@ pub fn community_plugin_catalog_report_with_options(opts CommunityPluginOptions)
 			local = PluginCatalogInstallState{
 				installed_version: sys.version
 				enabled:           false
-				update_available:  sys.version != e.version || sys.payload_sha256 != e.sha256
+				update_available:  sys.version != e.version
+					|| (e.sha256.len > 0 && sys.payload_sha256 != e.sha256)
 				source:            sys.source
+				user_decision:     'unset'
+				scope:             'system'
+				reauth_required:   false
 			}
 		}
 		update_note := if local.update_available {
@@ -2570,7 +2791,7 @@ pub fn community_plugin_catalog_update_report(id string, opts CommunityPluginOpt
 		record.authorized_capabilities = found.capabilities
 	} else if escalated {
 		record.user_decision = 'enabled'
-		record.authorized_capabilities = baseline_caps
+		record.authorized_capabilities = community_plugin_normalize_caps(baseline_caps)
 	} else {
 		record.user_decision = if prev_decision in ['disabled', 'removed'] {
 			prev_decision
