@@ -1,0 +1,64 @@
+# Hornero OS composition manifest: hornero-0.2.1
+#
+# Post-Living Desktop package candidate (2026-12-01). Unpublished
+# candidate: pins live component mains verified by ls-remote on
+# 2026-12-01. No new ISO or QCOW2 is claimed by this manifest.
+
+apiVersion: hornero.os/v1
+kind: CompositionManifest
+name: hornero-0.2.1
+date: "2026-12-01"
+description: >-
+  Unpublished post-v0.2.0 package candidate. Pins the live component
+  mains verified on 2026-12-01 (hornero-shell 1.13.0-2,
+  hornero-config 0.11.0-1, hornero-greeter 1.4.0-1, horneroctl
+  0.2.7 in flight from this repository at d09784c). This candidate
+  ships no new ISO or QCOW2: the signed v0.2.0 artifacts remain the
+  current published images.
+
+components:
+  shell:
+    repo: https://github.com/HorneroOS/shell
+    ref: main
+    sha: e5fb80260d257830517be08e2ab182f24df54897
+    status: pinned
+    subject: "feat(workspaces): optional Morph Signal face with spring shape morph (#782)"
+    notes: >-
+      Live HorneroOS/shell main verified by ls-remote on 2026-12-01;
+      packaged on AUR as hornero-shell 1.13.0-2.
+  config:
+    repo: https://github.com/HorneroOS/config
+    ref: main
+    sha: 8715c1af4ed52ead9d21f96ae14a10429e875a8e
+    status: pinned
+    subject: "feat(appearance): dynamic Signal re-render for mango/sway/scroll/miracle/labwc (#208)"
+    notes: >-
+      Live HorneroOS/config main verified by ls-remote on 2026-12-01;
+      packaged on AUR as hornero-config 0.11.0-1.
+  horneroctl:
+    repo: https://github.com/HorneroOS/hornero
+    path: cli/
+    status: local
+    notes: >-
+      System CLI built from this repository at release time (main
+      d09784ce64936ee6c94d65683b8b06e01ac9e465, verified by ls-remote
+      on 2026-12-01); AUR carries horneroctl 0.2.6 with 0.2.7 in
+      flight (tag horneroctl-v0.2.7).
+  installer:
+    repo: https://github.com/HorneroOS/installer
+    ref: main
+    sha: 5a742181c0c21b367cedd4b3306d2cde3598e29b
+    status: pinned
+    subject: "feat(installer): fix live Wi-Fi polkit, enable oomd/timers/zram, sync rtkit catalogue (#141)"
+    notes: >-
+      Live HorneroOS/installer main verified by ls-remote on
+      2026-12-01. No v0.2.1 ISO was built from this pin.
+  iso:
+    repo: https://github.com/HorneroOS/hornero
+    path: releases/
+    status: future
+    notes: >-
+      No new ISO or QCOW2 exists for v0.2.1. The signed v0.2.0
+      artifacts recorded in releases/v0.2.0.yaml remain the current
+      published images; this slot stays future until a v0.2.1 image
+      is actually built, signed, and verified.
