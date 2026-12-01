@@ -499,3 +499,24 @@ fn test_theme_list_hides_non_signal_packs() {
 	assert ids == ['hornero-signal-contrast', 'hornero-signal-day', 'hornero-signal-night']
 	sg_teardown()
 }
+
+fn test_new_compositor_outputs_map_signal_roles() {
+	theme := sg_fixture('hornero-signal-night')
+	mango := render_signal_mango(theme)
+	assert mango.contains('focuscolor=0x${theme.role('signal').trim_left('#').to_lower()}ff')
+	assert mango.contains('urgentcolor=0x${theme.role('alert').trim_left('#').to_lower()}ff')
+	sway := render_signal_sway(theme)
+	assert sway.contains('client.focused ${theme.role('signal')} ${theme.role('panel')}')
+	assert render_signal_scroll(theme) == sway
+	yaml := 'border:\n  focus_color: "0x000000EE"\n  color: "0x111111CC"\nstartup_apps: []\n'
+	patched := patch_signal_miracle(yaml, theme)
+	assert patched.contains('focus_color: "0x${theme.role('signal').trim_left('#').to_upper()}EE"')
+	assert patched.contains('startup_apps')
+	rc := '<openbox_config><theme><window><active><borderColor>#000000</borderColor><titleColor>#111111</titleColor><titleBgColor>#222222</titleBgColor></active><inactive><borderColor>#000000</borderColor><titleColor>#111111</titleColor><titleBgColor>#222222</titleBgColor></inactive></window></theme><keyboard><keybind key="W-x"/></keyboard></openbox_config>'
+	patched_rc := patch_signal_labwc(rc, theme)
+	assert patched_rc.contains('<borderColor>${theme.role('signal')}</borderColor>')
+	assert patched_rc.contains('key="W-x"')
+	preview := signal_output_preview().join('\n')
+	assert preview.contains('hornero-colors.conf')
+	assert preview.contains('miracle')
+}

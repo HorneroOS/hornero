@@ -571,6 +571,77 @@ pub fn render_signal_cava(t SignalTheme) string {
 	return lines.join('\n') + '\n'
 }
 
+// --- New compositors (PR-COMP-4b, mirrors config signal_render.py) ---
+fn mango_hex(hex string) string {
+	return '0x${hex.trim_left('#').to_lower()}ff'
+}
+
+pub fn render_signal_mango(t SignalTheme) string {
+	lines := [signal_header(t, '#'), 'rootcolor=${mango_hex(t.role('ground'))}',
+		'bordercolor=${mango_hex(t.role('rule'))}', 'focuscolor=${mango_hex(t.role('signal'))}',
+		'maximizescreencolor=${mango_hex(t.role('cue'))}', 'urgentcolor=${mango_hex(t.role('alert'))}',
+		'scratchpadcolor=${mango_hex(t.role('cue'))}', 'globalcolor=${mango_hex(t.role('signal'))}',
+		'overlaycolor=${mango_hex(t.role('panel'))}']
+	return lines.join('\n') + '\n'
+}
+
+pub fn render_signal_sway(t SignalTheme) string {
+	mut lines := [signal_header(t, '#'),
+		'# client.<class> <border> <background> <text> <indicator> <child_border>',
+		'client.focused ${t.role('signal')} ${t.role('panel')} ${t.role('ink')} ${t.role('signal')} ${t.role('cue')}',
+		'client.focused_inactive ${t.role('rule')} ${t.role('base')} ${t.role('inkMuted')} ${t.role('rule')} ${t.role('rule')}',
+		'client.unfocused ${t.role('rule')} ${t.role('sunken')} ${t.role('inkFaint')} ${t.role('rule')} ${t.role('rule')}',
+		'client.urgent ${t.role('alert')} ${t.role('panel')} ${t.role('ink')} ${t.role('alert')} ${t.role('alert')}',
+		'client.placeholder ${t.role('ground')} ${t.role('ground')} ${t.role('ink')} ${t.role('ground')} ${t.role('ground')}',
+		'client.background ${t.role('ground')}']
+	return lines.join('\n') + '\n'
+}
+
+pub fn render_signal_scroll(t SignalTheme) string {
+	return render_signal_sway(t)
+}
+
+pub fn patch_signal_miracle(text string, t SignalTheme) string {
+	mut out := []string{}
+	for line in text.split('\n') {
+		trimmed := line.trim_space()
+		if trimmed.starts_with('focus_color:') {
+			indent := line[..line.len - line.trim_left(' \t').len]
+			out << '${indent}focus_color: "0x${t.role('signal').trim_left('#').to_upper()}EE"'
+		} else if trimmed.starts_with('color:') {
+			indent := line[..line.len - line.trim_left(' \t').len]
+			out << '${indent}color: "0x${t.role('rule').trim_left('#').to_upper()}CC"'
+		} else {
+			out << line
+		}
+	}
+	return out.join('\n')
+}
+
+fn replace_tag_value(block string, tag string, value string) string {
+	open := '<${tag}>'
+	start := block.index(open) or { return block }
+	end := block.index_after('</${tag}>', start) or { return block }
+	return block[..start + open.len] + value + block[end..]
+}
+
+fn patch_labwc_block(text string, block_name string, border string, title string, bg string) string {
+	open := '<${block_name}>'
+	start := text.index(open) or { return text }
+	end := text.index_after('</${block_name}>', start) or { return text }
+	mut block := text[start..end]
+	block = replace_tag_value(block, 'borderColor', border)
+	block = replace_tag_value(block, 'titleColor', title)
+	block = replace_tag_value(block, 'titleBgColor', bg)
+	return text[..start] + block + text[end..]
+}
+
+pub fn patch_signal_labwc(text string, t SignalTheme) string {
+	mut out := patch_labwc_block(text, 'active', t.role('signal'), t.role('ink'), t.role('panel'))
+	out = patch_labwc_block(out, 'inactive', t.role('rule'), t.role('inkFaint'), t.role('sunken'))
+	return out
+}
+
 // SignalOutputs are the derived colour files one apply writes. Paths match
 // HorneroOS/config lib/hornero/apply-appearance.sh.
 pub struct SignalOutputs {
@@ -582,6 +653,12 @@ pub:
 	ghostty_theme  string
 	btop_theme     string
 	cava_theme     string
+	mango_conf     string
+	sway_conf      string
+	scroll_conf    string
+	miracle_yaml   string
+	labwc_rc       string
+	compositor     string
 }
 
 // signal_output_paths lists every derived file.
@@ -596,6 +673,12 @@ pub fn signal_output_paths() SignalOutputs {
 		ghostty_theme:  os.join_path(config_home, 'ghostty', 'themes', 'Hornero Dynamic')
 		btop_theme:     os.join_path(config_home, 'btop', 'themes', 'Hornero Dynamic.theme')
 		cava_theme:     os.join_path(config_home, 'cava', 'themes', 'Hornero Dynamic')
+		mango_conf:     os.join_path(config_home, 'mango', 'hornero-colors.conf')
+		sway_conf:      os.join_path(config_home, 'sway', 'hornero-colors.conf')
+		scroll_conf:    os.join_path(config_home, 'scroll', 'hornero-colors.conf')
+		miracle_yaml:   os.join_path(config_home, 'miracle-wm', 'config.yaml')
+		labwc_rc:       os.join_path(config_home, 'labwc', 'rc.xml')
+		compositor:     detect_compositor().str()
 	}
 }
 
@@ -612,9 +695,29 @@ pub fn write_signal_outputs(t SignalTheme) !SignalOutputs {
 		[out.ghostty_theme, render_signal_ghostty(t)],
 		[out.btop_theme, render_signal_btop(t)],
 		[out.cava_theme, render_signal_cava(t)],
+		[out.mango_conf, render_signal_mango(t)],
+		[out.sway_conf, render_signal_sway(t)],
+		[out.scroll_conf, render_signal_scroll(t)],
 	]
 	for f in files {
 		write_file_atomic(f[0], f[1])!
+	}
+	// Miracle/labwc: patch in place with backup, only when the user config exists.
+	for pair in [[out.miracle_yaml, 'miracle'], [out.labwc_rc, 'labwc']] {
+		target := pair[0]
+		if !os.is_file(target) {
+			continue
+		}
+		original := os.read_file(target) or { continue }
+		patched := if pair[1] == 'miracle' {
+			patch_signal_miracle(original, t)
+		} else {
+			patch_signal_labwc(original, t)
+		}
+		if patched != original && patched.len > 0 {
+			os.cp(target, target + '.pre-signal-rerender') or {}
+			write_file_atomic(target, patched)!
+		}
 	}
 	return out
 }
@@ -630,5 +733,10 @@ pub fn signal_output_preview() []string {
 		'would write ${out.ghostty_theme}',
 		'would write ${out.btop_theme}',
 		'would write ${out.cava_theme}',
+		'would write ${out.mango_conf} (compositor: ${out.compositor})',
+		'would write ${out.sway_conf}',
+		'would write ${out.scroll_conf}',
+		'would patch ${out.miracle_yaml} if present (backup .pre-signal-rerender)',
+		'would patch ${out.labwc_rc} if present (backup .pre-signal-rerender)',
 	]
 }
