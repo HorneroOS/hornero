@@ -1655,7 +1655,7 @@ Examples:
                       Drive gpu-screen-recorder (needs --yes)
   clipboard [--backend NAME] [--dry-run]
                       Open the clipboard picker view (read-only, no --yes)
-  ocr [--lang CODES] [--region] [--dry-run]
+  ocr [--file PATH] [--lang CODES] [--region] [--dry-run]
                       Local Tesseract OCR (grim + tesseract -> wl-copy, needs --yes)
   ocr-langs <list|dir>
                       Inspect installed tessdata languages and directories (read-only)
@@ -1705,15 +1705,17 @@ Examples:
 '
 		}
 		'capture ocr' {
-			return 'Usage: horneroctl capture ocr [--lang <codes>] [--region] [--dry-run|--yes] [--json|--quiet]
+			return 'Usage: horneroctl capture ocr [--file <path>] [--lang <codes>] [--region] [--dry-run|--yes] [--json|--quiet]
 
-Capture screen (or interactive --region via slurp + grim), run local
-Tesseract OCR using installed tessdata (/usr/share/tessdata and
-~/.local/share/hornero/tessdata), and copy recognized text to wl-copy.
+Capture screen (or interactive --region via slurp + grim, or an existing
+--file <path> image without --region), run local Tesseract OCR using
+installed tessdata (/usr/share/tessdata and ~/.local/share/hornero/tessdata),
+and copy recognized text to wl-copy.
 
 Examples:
   horneroctl capture ocr --dry-run
   horneroctl capture ocr --lang eng+spa --region --dry-run
+  horneroctl capture ocr --file /tmp/capture.png --lang eng --yes
   horneroctl capture ocr --lang eng --region --yes
 '
 		}

@@ -21,6 +21,7 @@ pub:
 	output     string // screenshot --output
 	backend    string // clipboard --backend, default auto
 	lang       string = 'eng' // ocr --lang
+	file       string // ocr --file
 	format     string = 'hex' // color --format (hex | rgb)
 	dry_run    bool
 	yes        bool
@@ -83,6 +84,7 @@ pub fn parse_capture_cmd(args []string) !CaptureCmdOptions {
 	mut output := ''
 	mut backend := 'auto'
 	mut lang := 'eng'
+	mut file := ''
 	mut format := 'hex'
 	mut dry_run := false
 	mut yes := false
@@ -139,6 +141,28 @@ pub fn parse_capture_cmd(args []string) !CaptureCmdOptions {
 			lang = a.all_after('=')
 			if lang.len == 0 {
 				return error('missing value for --lang.\nExample: horneroctl capture ocr --lang eng+spa --dry-run')
+			}
+			i++
+			continue
+		}
+		if a == '--file' {
+			if group != 'ocr' {
+				return error('unknown flag: ${a}.\nExample: ${ex}')
+			}
+			if i + 1 >= rest.len || rest[i + 1].len == 0 || rest[i + 1].starts_with('-') {
+				return error('missing value for --file.\nExample: horneroctl capture ocr --file /tmp/capture.png --yes')
+			}
+			file = rest[i + 1]
+			i += 2
+			continue
+		}
+		if a.starts_with('--file=') {
+			if group != 'ocr' {
+				return error('unknown flag: ${a}.\nExample: ${ex}')
+			}
+			file = a.all_after('=')
+			if file.len == 0 {
+				return error('missing value for --file.\nExample: horneroctl capture ocr --file /tmp/capture.png --yes')
 			}
 			i++
 			continue
@@ -284,6 +308,9 @@ pub fn parse_capture_cmd(args []string) !CaptureCmdOptions {
 	if group == 'color' && format !in ['hex', 'rgb'] {
 		return error('unknown color format: ${format}.\nValid values: hex rgb.\nExample: horneroctl capture color --format hex --dry-run')
 	}
+	if group == 'ocr' && file.len > 0 && region {
+		return error('--file and --region cannot be used together.\nExample: horneroctl capture ocr --file /tmp/capture.png --yes')
+	}
 	if sr {
 		region = true
 		sound = true
@@ -299,6 +326,7 @@ pub fn parse_capture_cmd(args []string) !CaptureCmdOptions {
 		output:     output
 		backend:    backend
 		lang:       lang
+		file:       file
 		format:     format
 		dry_run:    dry_run
 		yes:        yes

@@ -2,6 +2,7 @@ module hornero_core
 
 import db.sqlite
 import os
+import x.json2
 
 fn agent_usage_tmp(label string) string {
 	dir := os.join_path(os.temp_dir(), 'hornero-agent-usage-${label}-${os.getpid()}')
@@ -277,4 +278,217 @@ fn test_apply_cursor_usage_fixture() {
 	mut bad := agent_usage_base_ex('cursor', 'cursor', 'Cursor', 'cursor-dashboard-rpc', 'account')
 	assert !agent_usage_apply_cursor_usage(mut bad, '{"nope":true}', '')
 	assert !bad.has_quota
+}
+
+fn test_quota_projection_strips_pii_preserves_absence_and_evicts_legacy_cache() {
+	dir := agent_usage_tmp('quota-proj')
+	saved_cache := os.getenv('XDG_CACHE_HOME')
+	os.setenv('XDG_CACHE_HOME', dir, true)
+	defer {
+		if saved_cache.len == 0 {
+			os.unsetenv('XDG_CACHE_HOME')
+		} else {
+			os.setenv('XDG_CACHE_HOME', saved_cache, true)
+		}
+		os.rmdir_all(dir) or {}
+	}
+
+	decoys := ['user@example.com', 'usr_123', 'Alice', 'SecretOrg', 'tok_secret', 'hello prompt',
+		'secret transcript', '/home/user/private', '99.99', 'costUSD']
+
+	// 1. Claude quota projection
+	raw_claude := '{"email":"user@example.com","userId":"usr_123","userName":"Alice","organizationName":"SecretOrg","accessToken":"tok_secret","prompt":"hello prompt","transcript":"secret transcript","repoPath":"/home/user/private","costUSD":99.99,"five_hour":{"utilization":12.5,"resets_at":"2026-11-22T19:00:00+00:00","extra":"usr_123"},"seven_day":{"utilization":88,"resets_at":"2026-11-29T19:00:00+00:00"},"limits":[{"kind":"weekly_scoped","percent":3,"resets_at":"2026-11-29T19:00:00+00:00","scope":{"model":{"display_name":"Fable","org":"SecretOrg"}}}]}'
+	proj_claude := agent_usage_project_claude_quota(raw_claude) or { panic(err) }
+	for d in decoys {
+		assert !proj_claude.contains(d), 'claude projection leaked ${d}'
+	}
+	mut rc_raw := agent_usage_base_ex('claude-code', 'claude-code', 'Claude Code', 'claude-stats-cache',
+		'local')
+	mut rc_proj := agent_usage_base_ex('claude-code', 'claude-code', 'Claude Code', 'claude-stats-cache',
+		'local')
+	assert agent_usage_apply_claude_quota(mut rc_raw, raw_claude)
+	assert agent_usage_apply_claude_quota(mut rc_proj, proj_claude)
+	assert rc_proj.windows == rc_raw.windows
+
+	// 2. Cursor period projection (preserves absent optional keys!)
+	raw_cursor_period := '{"email":"user@example.com","userId":"usr_123","billingCycleStart":"1793400000000","billingCycleEnd":"1795994928000","planUsage":{"totalPercentUsed":25,"organizationName":"SecretOrg"},"spendLimitUsage":{"individualLimit":20000,"individualRemaining":15000,"costUSD":99.99}}'
+	proj_cursor_period := agent_usage_project_cursor_period(raw_cursor_period) or { panic(err) }
+	for d in decoys {
+		assert !proj_cursor_period.contains(d), 'cursor period projection leaked ${d}'
+	}
+	assert !proj_cursor_period.contains('autoPercentUsed')
+	assert !proj_cursor_period.contains('apiPercentUsed')
+	assert !proj_cursor_period.contains('individualUsed')
+
+	raw_cursor_plan := '{"userName":"Alice","accessToken":"tok_secret","planInfo":{"planName":"Pro+","includedUsagePeriod":"INCLUDED_USAGE_PERIOD_MONTHLY","email":"user@example.com"}}'
+	proj_cursor_plan := agent_usage_project_cursor_plan(raw_cursor_plan) or { panic(err) }
+	for d in decoys {
+		assert !proj_cursor_plan.contains(d), 'cursor plan projection leaked ${d}'
+	}
+
+	mut cur_raw := agent_usage_base_ex('cursor', 'cursor', 'Cursor', 'cursor-dashboard-rpc',
+		'account')
+	mut cur_proj := agent_usage_base_ex('cursor', 'cursor', 'Cursor', 'cursor-dashboard-rpc',
+		'account')
+	assert agent_usage_apply_cursor_usage(mut cur_raw, raw_cursor_period, raw_cursor_plan)
+	assert agent_usage_apply_cursor_usage(mut cur_proj, proj_cursor_period, proj_cursor_plan)
+	assert cur_proj.plan == cur_raw.plan
+	assert cur_proj.windows == cur_raw.windows
+
+	// 3. Cursor events projection
+	raw_cursor_events := '{"prompt":"hello prompt","transcript":"secret transcript","repoPath":"/home/user/private","aggregations":[{"modelIntent":"gpt-5","inputTokens":"100","outputTokens":"20","cacheReadTokens":"5","cacheWriteTokens":"1","costUSD":99.99,"userId":"usr_123"}]}'
+	proj_cursor_events := agent_usage_project_cursor_events(raw_cursor_events) or { panic(err) }
+	for d in decoys {
+		assert !proj_cursor_events.contains(d), 'cursor events projection leaked ${d}'
+	}
+	assert agent_usage_apply_cursor_events(mut cur_raw, raw_cursor_events)
+	assert agent_usage_apply_cursor_events(mut cur_proj, proj_cursor_events)
+	assert cur_proj.input_tokens == cur_raw.input_tokens
+	assert cur_proj.output_tokens == cur_raw.output_tokens
+	assert cur_proj.cache_read_tokens == cur_raw.cache_read_tokens
+	assert cur_proj.cache_write_tokens == cur_raw.cache_write_tokens
+	assert cur_proj.models == cur_raw.models
+
+	// 4. Muse quota projection
+	raw_muse := '{"email":"user@example.com","accessToken":"tok_secret","allowance":{"asOfMs":1795373575582,"tier":"Fixture Max","email":"user@example.com","window":{"resetsAtMs":1795391373000,"usedPercent":7}}}'
+	proj_muse := agent_usage_project_muse_quota(raw_muse) or { panic(err) }
+	for d in decoys {
+		assert !proj_muse.contains(d), 'muse projection leaked ${d}'
+	}
+	assert !proj_muse.contains('weekly')
+	mut rm_raw := agent_usage_base_ex('muse', 'muse', 'Muse Code', 'muse-session-jsonl', 'local')
+	mut rm_proj := agent_usage_base_ex('muse', 'muse', 'Muse Code', 'muse-session-jsonl',
+		'local')
+	assert agent_usage_apply_muse_quota(mut rm_raw, raw_muse)
+	assert agent_usage_apply_muse_quota(mut rm_proj, proj_muse)
+	assert rm_proj.plan == rm_raw.plan
+	assert rm_proj.windows == rm_raw.windows
+
+	// 5. Cache envelope v2, 0700/0600 perms, and stale v1 eviction.
+	agent_usage_quota_cache_write('claude-proj-test', proj_claude)
+	cache_dir := agent_usage_quota_cache_dir()
+	cache_file := os.join_path(cache_dir, 'claude-proj-test.json')
+	assert (os.stat(cache_dir) or { panic(err) }).mode & 0o777 == 0o700
+	assert (os.stat(cache_file) or { panic(err) }).mode & 0o777 == 0o600
+	cache_raw := os.read_file(cache_file) or { panic(err) }
+	for d in decoys {
+		assert !cache_raw.contains(d), 'cache file leaked ${d}'
+	}
+	env_any := json2.decode[json2.Any](cache_raw) or { panic(err) }
+	env_map := agent_usage_map(env_any)
+	assert agent_usage_i64(env_map, 'cacheVersion') == 2
+	assert agent_usage_i64(env_map, 'fetchedAtUnix') > 0
+	got_payload, got_fetched := agent_usage_quota_cache_read('claude-proj-test')
+	assert got_fetched > 0
+	assert got_payload == proj_claude
+
+	// Stale unversioned cache file must be rejected AND unlinked on read.
+	stale_file := os.join_path(cache_dir, 'stale-legacy.json')
+	os.write_file(stale_file, '{"fetchedAtUnix":9999999999,"payload":"{\\"email\\":\\"user@example.com\\"}"}') or {
+		panic(err)
+	}
+	stale_payload, stale_fetched := agent_usage_quota_cache_read('stale-legacy')
+	assert stale_payload == ''
+	assert stale_fetched == 0
+	assert !os.exists(stale_file)
+}
+
+fn test_collect_evicts_stale_non_v2_cache_directory_wide() {
+	dir := agent_usage_tmp('quota-sweep')
+	env_keys := ['HOME', 'XDG_CACHE_HOME', 'XDG_DATA_HOME', 'XDG_CONFIG_HOME', 'XDG_STATE_HOME',
+		'HERMES_HOME', 'CODEX_HOME', 'CLAUDE_CONFIG_DIR', 'MUSE_DATA_DIR', 'OPENCODE_DB',
+		'CURSOR_STATE_DB', 'HORNERO_AGENT_USAGE_OFFLINE', 'PATH']
+	mut saved := map[string]string{}
+	for k in env_keys {
+		saved[k] = os.getenv(k)
+	}
+	os.mkdir_all(os.join_path(dir, 'home')) or { panic(err) }
+	os.mkdir_all(os.join_path(dir, 'empty-bin')) or { panic(err) }
+	os.setenv('HOME', os.join_path(dir, 'home'), true)
+	os.setenv('XDG_CACHE_HOME', os.join_path(dir, 'cache'), true)
+	os.setenv('XDG_DATA_HOME', os.join_path(dir, 'data'), true)
+	os.setenv('XDG_CONFIG_HOME', os.join_path(dir, 'config'), true)
+	os.setenv('XDG_STATE_HOME', os.join_path(dir, 'state'), true)
+	os.setenv('HERMES_HOME', os.join_path(dir, 'hermes'), true)
+	os.setenv('CODEX_HOME', os.join_path(dir, 'codex'), true)
+	os.setenv('CLAUDE_CONFIG_DIR', os.join_path(dir, 'claude'), true)
+	os.setenv('MUSE_DATA_DIR', os.join_path(dir, 'muse'), true)
+	os.setenv('OPENCODE_DB', os.join_path(dir, 'opencode.db'), true)
+	os.setenv('CURSOR_STATE_DB', os.join_path(dir, 'cursor.vscdb'), true)
+	os.setenv('PATH', os.join_path(dir, 'empty-bin'), true)
+	os.unsetenv('HORNERO_AGENT_USAGE_OFFLINE')
+	defer {
+		for k in env_keys {
+			if saved[k].len == 0 {
+				os.unsetenv(k)
+			} else {
+				os.setenv(k, saved[k], true)
+			}
+		}
+		os.rmdir_all(dir) or {}
+	}
+
+	// Seed a valid v2 cache file and several mismatched / unversioned / corrupt / symlink entries
+	// with NO credentials, DB, or `muse` binary present.
+	agent_usage_quota_cache_write('valid-v2-entry', '{"five_hour":{"utilization":12.5}}')
+	cache_dir := agent_usage_quota_cache_dir()
+	valid_file := os.join_path(cache_dir, 'valid-v2-entry.json')
+	stale_unversioned := os.join_path(cache_dir, 'claude-usage-deadbeef.json')
+	stale_v1 := os.join_path(cache_dir, 'cursor-period-11223344.json')
+	stale_bad_type := os.join_path(cache_dir, 'muse-usage-badtype.json')
+	stale_corrupt := os.join_path(cache_dir, 'corrupt-entry.json')
+	stale_unreadable := os.join_path(cache_dir, 'unreadable-entry.json')
+	outside_target := os.join_path(dir, 'outside-keep.txt')
+	stale_symlink := os.join_path(cache_dir, 'symlink-entry.json')
+
+	os.write_file(stale_unversioned, '{"fetchedAtUnix":9999999999,"payload":"{\\"email\\":\\"leak@example.com\\",\\"prompt\\":\\"secret-prompt\\"}"}') or {
+		panic(err)
+	}
+	os.write_file(stale_v1, '{"cacheVersion":1,"fetchedAtUnix":9999999999,"payload":"{\\"email\\":\\"leak@example.com\\"}"}') or {
+		panic(err)
+	}
+	os.write_file(stale_bad_type, '{"cacheVersion":"2","fetchedAtUnix":9999999999,"payload":"{}"}') or {
+		panic(err)
+	}
+	os.write_file(stale_corrupt, '{not-json') or { panic(err) }
+	os.write_file(stale_unreadable, '{"cacheVersion":2,"fetchedAtUnix":9999999999,"payload":"{}"}') or {
+		panic(err)
+	}
+	os.chmod(stale_unreadable, 0o000) or { panic(err) }
+	os.write_file(outside_target, 'keep-me') or { panic(err) }
+	os.symlink(outside_target, stale_symlink) or { panic(err) }
+
+	// 1. Single-provider collection with absent credentials must sweep directory-wide.
+	claude_recs := agent_usage_collect_opts('claude-code', false)
+	assert claude_recs.len == 1
+	assert !os.exists(stale_unversioned)
+	assert !os.exists(stale_v1)
+	assert !os.exists(stale_bad_type)
+	assert !os.exists(stale_corrupt)
+	assert !os.exists(stale_unreadable)
+	assert !os.exists(stale_symlink) && !os.is_link(stale_symlink)
+	assert os.exists(outside_target)
+	assert os.exists(valid_file)
+
+	// 2. Full multi-provider collection with absent credentials/DB must sweep mismatched files.
+	os.write_file(stale_unversioned, '{"fetchedAtUnix":9999999999,"payload":"{\\"email\\":\\"leak@example.com\\",\\"prompt\\":\\"secret-prompt\\"}"}') or {
+		panic(err)
+	}
+	all_recs := agent_usage_collect_opts('', false)
+	assert all_recs.len > 0
+	assert !os.exists(stale_unversioned)
+	assert os.exists(valid_file)
+	encoded := agent_usage_encode(all_recs)
+	assert !encoded.contains('leak@example.com')
+	assert !encoded.contains('secret-prompt')
+
+	// 3. CLI result path (including records-cache-hit path) must also sweep mismatched stale files.
+	_ = agent_usage_result_opts('', false)
+	stale_on_hit := os.join_path(cache_dir, 'claude-usage-feedface.json')
+	os.write_file(stale_on_hit, '{"fetchedAtUnix":9999999999,"payload":"{\\"email\\":\\"leak@example.com\\"}"}') or {
+		panic(err)
+	}
+	_ = agent_usage_result_opts('', false)
+	assert !os.exists(stale_on_hit)
+	assert os.exists(valid_file)
 }

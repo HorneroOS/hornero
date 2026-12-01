@@ -8,9 +8,12 @@ import x.json2
 // compositor color picker (`capture color`), kept separate from
 // `capture.v` so screenshot/recorder changes never conflict.
 
+const capture_ocr_max_file_bytes = u64(32 * 1024 * 1024)
+
 pub struct CaptureOcrOptions {
 pub:
 	lang    string = 'eng'
+	file    string
 	region  bool
 	dry_run bool
 	yes     bool
@@ -67,10 +70,12 @@ pub fn capture_tessdata_dirs() []string {
 		}
 		return out
 	}
-	mut dirs := [capture_user_tessdata_dir(), '/usr/share/tessdata']
-	prefix := os.getenv('TESSDATA_PREFIX')
-	if prefix.len > 0 && prefix !in dirs {
-		dirs << prefix
+	prefix := os.getenv('TESSDATA_PREFIX').trim_right('/')
+	mut dirs := []string{}
+	for cand in [capture_user_tessdata_dir(), prefix, '/usr/share/tessdata'] {
+		if cand.len > 0 && cand !in dirs {
+			dirs << cand
+		}
 	}
 	return dirs
 }
@@ -142,7 +147,9 @@ fn capture_prepare_tessdata_dir(lang_spec string, locations map[string]string) !
 	// Requested multi-language combination spans both user and system tessdata dirs:
 	// stage copies in a private temp directory so tesseract sees all of them in one --tessdata-dir.
 	stage := os.join_path(os.temp_dir(), 'hornero-tessdata-${os.getpid()}-${time.now().unix_milli()}')
-	os.mkdir_all(stage) or { return error('cannot stage tessdata directory: ${err.msg()}') }
+	os.mkdir(stage, os.MkdirParams{ mode: 0o700 }) or {
+		return error('cannot stage tessdata directory: ${err.msg()}')
+	}
 	for p in parts {
 		src := os.join_path(locations[p], '${p}.traineddata')
 		dst := os.join_path(stage, '${p}.traineddata')
@@ -157,15 +164,16 @@ fn capture_prepare_tessdata_dir(lang_spec string, locations map[string]string) !
 pub fn capture_ocr_langs_report(opts CaptureOcrLangsOptions) CommandResult {
 	user_dir := capture_user_tessdata_dir()
 	dirs := capture_tessdata_dirs()
+	mut dirs_json := []json2.Any{}
+	for d in dirs {
+		dirs_json << json2.Any(d)
+	}
+	encoded_dirs := json2.encode(dirs_json, escape_unicode: true)
 	if opts.action == 'dir' {
-		mut dirs_json := []json2.Any{}
-		for d in dirs {
-			dirs_json << json2.Any(d)
-		}
 		return ok_result('capture ocr-langs dir', 'User tessdata directory: ${user_dir}\nSearch directories: ${dirs.join(', ')}', {
 			'user_dir':   user_dir
 			'system_dir': '/usr/share/tessdata'
-			'dirs':       json2.encode(dirs_json, escape_unicode: true)
+			'dirs':       encoded_dirs
 		})
 	}
 	langs, locations := capture_discover_tessdata_langs()
@@ -175,26 +183,82 @@ pub fn capture_ocr_langs_report(opts CaptureOcrLangsOptions) CommandResult {
 		langs_json << json2.Any(l)
 		loc_json[l] = json2.Any(locations[l])
 	}
+	tess_bin := resolve_tesseract_bin()
+	tess_present := tess_bin.len > 0 && capture_backend_present(tess_bin)
 	msg := if langs.len > 0 {
 		'Installed OCR languages (${langs.len}): ${langs.join(', ')}'
 	} else {
 		'No Tesseract traineddata found in: ${dirs.join(', ')}. Place *.traineddata in ${user_dir} or install tesseract-data-eng.'
 	}
 	return ok_result('capture ocr-langs list', msg, {
-		'languages': json2.encode(langs_json, escape_unicode: true)
-		'locations': json2.encode(loc_json, escape_unicode: true)
-		'user_dir':  user_dir
-		'count':     langs.len.str()
+		'languages':         json2.encode(langs_json, escape_unicode: true)
+		'locations':         json2.encode(loc_json, escape_unicode: true)
+		'user_dir':          user_dir
+		'dirs':              encoded_dirs
+		'tesseract':         tess_bin
+		'tesseract_present': tess_present.str()
+		'count':             langs.len.str()
 	})
 }
 
+fn capture_validate_ocr_file_syntax(raw_path string) !string {
+	if raw_path.len == 0 {
+		return error('OCR input file path must not be empty')
+	}
+	if raw_path.contains('\0') {
+		return error('OCR input path must not contain NUL bytes')
+	}
+	if raw_path.starts_with('file://') {
+		return error('OCR input path must be a local path, not a file:// URI: ${raw_path}')
+	}
+	if raw_path.split('/').any(it == '..') {
+		return error('OCR input path must not contain ".." traversal segments: ${raw_path}')
+	}
+	if os.is_link(raw_path) {
+		return error('OCR input path must not be a symbolic link: ${raw_path}')
+	}
+	return raw_path
+}
+
+pub fn capture_validate_ocr_file(raw_path string) !string {
+	capture_validate_ocr_file_syntax(raw_path)!
+	canonical := os.real_path(raw_path)
+	if canonical.len == 0 || !os.exists(canonical) || os.is_dir(canonical) || os.is_link(canonical)
+		|| !os.is_file(canonical) {
+		return error('OCR input file does not exist or is not a regular file: ${raw_path}')
+	}
+	sz := os.file_size(canonical)
+	if sz == 0 {
+		return error('OCR input file is empty: ${canonical}')
+	}
+	if sz > capture_ocr_max_file_bytes {
+		return error('OCR input file exceeds 32 MiB limit (${sz} bytes): ${canonical}')
+	}
+	return canonical
+}
+
 pub fn capture_ocr_report(opts CaptureOcrOptions) CommandResult {
+	if opts.file.len > 0 && opts.region {
+		return fail_result('capture ocr', '--file and --region cannot be used together')
+	}
 	lang := if opts.lang.len > 0 { opts.lang } else { 'eng' }
 	if !capture_valid_ocr_lang_spec(lang) {
 		return fail_result('capture ocr', 'invalid OCR language specification "${lang}". Use codes like eng or eng+spa.')
 	}
 	if !opts.yes && !opts.dry_run {
 		return fail_result('capture ocr', 'refusing to capture screen and write clipboard without --yes (preview with --dry-run).\nExample: horneroctl capture ocr --region --dry-run')
+	}
+	mut validated_file := ''
+	if opts.file.len > 0 {
+		validated_file = if opts.dry_run {
+			capture_validate_ocr_file_syntax(opts.file) or {
+				return fail_result('capture ocr', err.msg())
+			}
+		} else {
+			capture_validate_ocr_file(opts.file) or {
+				return fail_result('capture ocr', err.msg())
+			}
+		}
 	}
 
 	tess_bin := if opts.dry_run {
@@ -207,11 +271,15 @@ pub fn capture_ocr_report(opts CaptureOcrOptions) CommandResult {
 		}
 		b
 	}
-	grim_bin := capture_backend_or_placeholder(resolve_grim_bin(), 'grim', 'HORNERO_GRIM_BIN',
-		opts.dry_run, 'horneroctl capture ocr --dry-run') or {
-		return fail_result('capture ocr', err.msg())
+	grim_bin := if opts.file.len == 0 {
+		capture_backend_or_placeholder(resolve_grim_bin(), 'grim', 'HORNERO_GRIM_BIN',
+			opts.dry_run, 'horneroctl capture ocr --dry-run') or {
+			return fail_result('capture ocr', err.msg())
+		}
+	} else {
+		''
 	}
-	slurp_bin := if opts.region {
+	slurp_bin := if opts.file.len == 0 && opts.region {
 		capture_backend_or_placeholder(resolve_slurp_bin(), 'slurp', 'HORNERO_SLURP_BIN',
 			opts.dry_run, 'horneroctl capture ocr --region --dry-run') or {
 			return fail_result('capture ocr', err.msg())
@@ -225,13 +293,24 @@ pub fn capture_ocr_report(opts CaptureOcrOptions) CommandResult {
 	}
 
 	if opts.dry_run {
+		copy_cmd := command_line(wl_copy_bin, ['--', '<recognized-text>'])
+		if opts.file.len > 0 {
+			tess_cmd := command_line(tess_bin, [validated_file, '<out_base>', '-l', lang])
+			return ok_result('capture ocr', 'would run: ${tess_cmd} -> ${copy_cmd}', {
+				'dry_run':   'true'
+				'lang':      lang
+				'region':    'false'
+				'file':      validated_file
+				'tesseract': tess_bin
+				'wl_copy':   wl_copy_bin
+			})
+		}
 		grim_cmd := if opts.region {
 			'${command_line(slurp_bin, [])} | ${command_line(grim_bin, ['-g', '<region>', '<tmp.png>'])}'
 		} else {
 			command_line(grim_bin, ['<tmp.png>'])
 		}
 		tess_cmd := command_line(tess_bin, ['<tmp.png>', '<out_base>', '-l', lang])
-		copy_cmd := command_line(wl_copy_bin, ['--', '<recognized-text>'])
 		return ok_result('capture ocr', 'would run: ${grim_cmd} -> ${tess_cmd} -> ${copy_cmd}', {
 			'dry_run':   'true'
 			'lang':      lang
@@ -259,41 +338,45 @@ pub fn capture_ocr_report(opts CaptureOcrOptions) CommandResult {
 	defer {
 		os.rmdir_all(priv_dir) or {}
 	}
-	tmp_png := os.join_path(priv_dir, 'capture.png')
 	out_base := os.join_path(priv_dir, 'ocr_out')
 	out_txt := '${out_base}.txt'
-	mut grim_args := []string{}
-	if opts.region {
-		slurp_rep := run_exec(ExecSpec{
-			prog:        slurp_bin
-			args:        []
+	mut input_png := validated_file
+	if opts.file.len == 0 {
+		tmp_png := os.join_path(priv_dir, 'capture.png')
+		mut grim_args := []string{}
+		if opts.region {
+			slurp_rep := run_exec(ExecSpec{
+				prog:        slurp_bin
+				args:        []
+				timeout_sec: screenshot_timeout_sec()
+			})
+			if !slurp_rep.ok {
+				return fail_result('capture ocr', 'region selection cancelled or failed (slurp exit ${slurp_rep.exit_code})')
+			}
+			geom := slurp_rep.output.trim_space()
+			if geom.len == 0 {
+				return fail_result('capture ocr', 'slurp returned an empty region')
+			}
+			grim_args << '-g'
+			grim_args << geom
+		}
+		grim_args << tmp_png
+		grim_rep := run_exec(ExecSpec{
+			prog:        grim_bin
+			args:        grim_args
 			timeout_sec: screenshot_timeout_sec()
 		})
-		if !slurp_rep.ok {
-			return fail_result('capture ocr', 'region selection cancelled or failed (slurp exit ${slurp_rep.exit_code})')
+		if !grim_rep.ok || !os.is_file(tmp_png) {
+			return fail_result('capture ocr', 'grim screenshot failed (exit ${grim_rep.exit_code}): ${grim_rep.output}')
 		}
-		geom := slurp_rep.output.trim_space()
-		if geom.len == 0 {
-			return fail_result('capture ocr', 'slurp returned an empty region')
-		}
-		grim_args << '-g'
-		grim_args << geom
-	}
-	grim_args << tmp_png
-	grim_rep := run_exec(ExecSpec{
-		prog:        grim_bin
-		args:        grim_args
-		timeout_sec: screenshot_timeout_sec()
-	})
-	if !grim_rep.ok || !os.is_file(tmp_png) {
-		return fail_result('capture ocr', 'grim screenshot failed (exit ${grim_rep.exit_code}): ${grim_rep.output}')
+		input_png = tmp_png
 	}
 
 	// Write OCR output to out_base (.txt) so Tesseract stderr diagnostics
 	// (such as "Estimating resolution as ...") never pollute recognized text.
 	tess_rep := run_exec(ExecSpec{
 		prog:        tess_bin
-		args:        [tmp_png, out_base, '-l', lang, '--tessdata-dir', tessdata_dir]
+		args:        [input_png, out_base, '-l', lang, '--tessdata-dir', tessdata_dir]
 		timeout_sec: 30
 	})
 	if !tess_rep.ok {
@@ -314,14 +397,19 @@ pub fn capture_ocr_report(opts CaptureOcrOptions) CommandResult {
 	if !copy_rep.ok {
 		return fail_result('capture ocr', 'wl-copy failed (exit ${copy_rep.exit_code}): ${copy_rep.output}')
 	}
-	return ok_result('capture ocr', 'recognized ${recognized.len} character(s) (${lang}) and copied to clipboard', {
+	mut result_data := {
 		'lang':         lang
 		'region':       opts.region.str()
 		'tessdata_dir': tessdata_dir
 		'text':         recognized
 		'chars':        recognized.len.str()
 		'clipboard':    'wl-copy'
-	})
+	}
+	if opts.file.len > 0 {
+		result_data['file'] = input_png
+	}
+	return ok_result('capture ocr', 'recognized ${recognized.len} character(s) (${lang}) and copied to clipboard',
+		result_data)
 }
 
 // extract_ppm_pixel_rgb parses a binary P6 PPM image (produced by `grim -t ppm`)
@@ -375,6 +463,31 @@ fn format_rgb_color(r u8, g u8, b u8, format string) string {
 	return '#${r:02x}${g:02x}${b:02x}'
 }
 
+fn is_hex_string(s string) bool {
+	if s.len == 0 {
+		return false
+	}
+	for c in s.bytes() {
+		if !((c >= `0` && c <= `9`) || (c >= `a` && c <= `f`) || (c >= `A` && c <= `F`)) {
+			return false
+		}
+	}
+	return true
+}
+
+fn is_uint8_string(s string) bool {
+	if s.len == 0 || s.len > 3 {
+		return false
+	}
+	for c in s.bytes() {
+		if !c.is_digit() {
+			return false
+		}
+	}
+	v := s.int()
+	return v >= 0 && v <= 255
+}
+
 fn normalize_hyprpicker_color(raw string, format string) !string {
 	s := raw.trim_space()
 	if s.len == 0 {
@@ -382,20 +495,65 @@ fn normalize_hyprpicker_color(raw string, format string) !string {
 	}
 	if format == 'hex' {
 		clean := if s.starts_with('#') { s[1..] } else { s }
-		if clean.len == 6 {
+		if clean.len == 6 && is_hex_string(clean) {
 			return '#${clean.to_lower()}'
 		}
+		return error('hyprpicker returned unparseable hex color: ${s}')
 	}
 	if format == 'rgb' {
 		if s.starts_with('rgb(') && s.ends_with(')') {
-			return s
+			inner := s[4..s.len - 1]
+			parts := inner.split(',').map(it.trim_space())
+			if parts.len == 3 && parts.all(is_uint8_string(it)) {
+				return 'rgb(${parts[0]}, ${parts[1]}, ${parts[2]})'
+			}
+			return error('hyprpicker returned unparseable rgb color: ${s}')
 		}
 		parts := s.fields()
-		if parts.len == 3 {
+		if parts.len == 3 && parts.all(is_uint8_string(it)) {
 			return 'rgb(${parts[0]}, ${parts[1]}, ${parts[2]})'
 		}
+		return error('hyprpicker returned unparseable rgb color: ${s}')
 	}
-	return s
+	return error('unknown color format "${format}"')
+}
+
+fn capture_color_screencopy(slurp_bin string, grim_bin string, fmt string) !string {
+	slurp_rep := run_exec(ExecSpec{
+		prog:        slurp_bin
+		args:        ['-p']
+		timeout_sec: screenshot_timeout_sec()
+	})
+	if !slurp_rep.ok {
+		return error('pixel selection cancelled or failed (slurp exit ${slurp_rep.exit_code})')
+	}
+	geom := slurp_rep.output.trim_space()
+	if geom.len == 0 {
+		return error('slurp -p returned an empty coordinate')
+	}
+	priv_color_dir := os.join_path(os.temp_dir(), 'hornero-color-${os.getpid()}-${time.now().unix_milli()}')
+	os.mkdir(priv_color_dir, os.MkdirParams{ mode: 0o700 }) or {
+		return error('cannot create private color temp directory: ${err.msg()}')
+	}
+	defer {
+		os.rmdir_all(priv_color_dir) or {}
+	}
+	tmp_ppm := os.join_path(priv_color_dir, 'pixel.ppm')
+	grim_rep := run_exec(ExecSpec{
+		prog:        grim_bin
+		args:        ['-g', geom, '-t', 'ppm', tmp_ppm]
+		timeout_sec: screenshot_timeout_sec()
+	})
+	if !grim_rep.ok || !os.is_file(tmp_ppm) {
+		return error('grim pixel capture failed (exit ${grim_rep.exit_code}): ${grim_rep.output}')
+	}
+	bytes := os.read_bytes(tmp_ppm) or {
+		return error('cannot read captured PPM pixel: ${err.msg()}')
+	}
+	r, g, b := extract_ppm_pixel_rgb(bytes) or {
+		return error('cannot parse captured PPM pixel: ${err.msg()}')
+	}
+	return format_rgb_color(r, g, b, fmt)
 }
 
 pub fn capture_color_report(opts CaptureColorOptions) CommandResult {
@@ -444,64 +602,46 @@ pub fn capture_color_report(opts CaptureColorOptions) CommandResult {
 
 	mut color_value := ''
 	mut backend := ''
+	mut hypr_err := ''
 	if use_hyprpicker {
-		backend = 'hyprpicker'
 		rep := run_exec(ExecSpec{
 			prog:        hyprpicker_bin
 			args:        ['-f', fmt, '-n']
 			timeout_sec: screenshot_timeout_sec()
 		})
-		if !rep.ok {
-			return fail_result('capture color', 'hyprpicker cancelled or failed (exit ${rep.exit_code}): ${rep.output}')
+		if rep.ok {
+			if normalized := normalize_hyprpicker_color(rep.output, fmt) {
+				backend = 'hyprpicker'
+				color_value = normalized
+			} else {
+				hypr_err = err.msg()
+			}
+		} else {
+			hypr_err = 'hyprpicker cancelled or failed (exit ${rep.exit_code}): ${rep.output}'
+			// Do not re-prompt with slurp if hyprpicker timed out.
+			if rep.exit_code == 124 || rep.exit_code == 137 {
+				return fail_result('capture color', hypr_err)
+			}
 		}
-		color_value = normalize_hyprpicker_color(rep.output, fmt) or {
+	}
+	if color_value.len == 0 {
+		slurp_bin := resolve_slurp_bin()
+		grim_bin := resolve_grim_bin()
+		slurp_ok := slurp_bin.len > 0 && capture_backend_present(slurp_bin)
+		grim_ok := grim_bin.len > 0 && capture_backend_present(grim_bin)
+		if !slurp_ok || !grim_ok {
+			if hypr_err.len > 0 {
+				return fail_result('capture color', '${hypr_err} (screencopy fallback unavailable: install slurp and grim)')
+			}
+			if !slurp_ok {
+				return fail_result('capture color', 'neither hyprpicker nor slurp is available')
+			}
+			return fail_result('capture color', 'neither hyprpicker nor grim is available')
+		}
+		backend = 'grim+slurp'
+		color_value = capture_color_screencopy(slurp_bin, grim_bin, fmt) or {
 			return fail_result('capture color', err.msg())
 		}
-	} else {
-		backend = 'grim+slurp'
-		slurp_bin := capture_backend_or_placeholder(resolve_slurp_bin(), 'slurp', 'HORNERO_SLURP_BIN',
-			false, 'horneroctl capture color --dry-run') or {
-			return fail_result('capture color', 'neither hyprpicker nor slurp is available: ${err.msg()}')
-		}
-		grim_bin := capture_backend_or_placeholder(resolve_grim_bin(), 'grim', 'HORNERO_GRIM_BIN',
-			false, 'horneroctl capture color --dry-run') or {
-			return fail_result('capture color', 'neither hyprpicker nor grim is available: ${err.msg()}')
-		}
-		slurp_rep := run_exec(ExecSpec{
-			prog:        slurp_bin
-			args:        ['-p']
-			timeout_sec: screenshot_timeout_sec()
-		})
-		if !slurp_rep.ok {
-			return fail_result('capture color', 'pixel selection cancelled or failed (slurp exit ${slurp_rep.exit_code})')
-		}
-		geom := slurp_rep.output.trim_space()
-		if geom.len == 0 {
-			return fail_result('capture color', 'slurp -p returned an empty coordinate')
-		}
-		priv_color_dir := os.join_path(os.temp_dir(), 'hornero-color-${os.getpid()}-${time.now().unix_milli()}')
-		os.mkdir(priv_color_dir, os.MkdirParams{ mode: 0o700 }) or {
-			return fail_result('capture color', 'cannot create private color temp directory: ${err.msg()}')
-		}
-		defer {
-			os.rmdir_all(priv_color_dir) or {}
-		}
-		tmp_ppm := os.join_path(priv_color_dir, 'pixel.ppm')
-		grim_rep := run_exec(ExecSpec{
-			prog:        grim_bin
-			args:        ['-g', geom, '-t', 'ppm', tmp_ppm]
-			timeout_sec: screenshot_timeout_sec()
-		})
-		if !grim_rep.ok || !os.is_file(tmp_ppm) {
-			return fail_result('capture color', 'grim pixel capture failed (exit ${grim_rep.exit_code}): ${grim_rep.output}')
-		}
-		bytes := os.read_bytes(tmp_ppm) or {
-			return fail_result('capture color', 'cannot read captured PPM pixel: ${err.msg()}')
-		}
-		r, g, b := extract_ppm_pixel_rgb(bytes) or {
-			return fail_result('capture color', 'cannot parse captured PPM pixel: ${err.msg()}')
-		}
-		color_value = format_rgb_color(r, g, b, fmt)
 	}
 
 	copy_rep := run_exec(ExecSpec{
