@@ -263,9 +263,12 @@ pub fn parse_labwc_window_rules(text string) []RuleEntry {
 	for {
 		start := rest.index('<windowRule ') or { break }
 		rest = rest[start..]
-		end := rest.index('</windowRule>') or {
-			// self-closing form
-			rest.index('/>') or { break }
+		gt := rest.index('>') or { break }
+		end := if gt > 0 && rest[gt - 1] == `/` {
+			gt + 1
+		} else {
+			rel := rest.index('</windowRule>') or { break }
+			rel + 13
 		}
 		block := rest[..end]
 		rest = rest[end..]

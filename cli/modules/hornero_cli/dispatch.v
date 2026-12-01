@@ -2020,6 +2020,28 @@ fn run_compositor_cmd(args []string, mode hornero_core.RenderMode) int {
 			yes:        opts.yes
 		}), mode)
 	}
+	if leaf == 'keybinds' {
+		opts := parse_compositor_keybinds_cmd(args[1..]) or {
+			return render_error(hornero_core.err_usage('compositor.usage', err.msg()), mode)
+		}
+		mut comp2 := opts.compositor
+		if !args.join(' ').contains('--compositor') {
+			det := hornero_core.detect_compositor_detailed()
+			if det.kind != .unknown {
+				comp2 = det.backend()
+			}
+		}
+		return render(hornero_core.compositor_keybinds_result(hornero_core.CompositorKeybindsOptions{
+			action:     opts.action
+			compositor: comp2
+			file:       opts.file
+			combo:      opts.combo
+			command:    opts.command
+			index:      opts.index
+			dry_run:    opts.dry_run
+			yes:        opts.yes
+		}), mode)
+	}
 	return render(hornero_core.compositor_detect_result(), mode)
 }
 
