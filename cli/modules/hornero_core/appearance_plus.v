@@ -52,24 +52,38 @@ pub fn colors_report(opts ColorsOptions) CommandResult {
 
 pub struct NightModeOptions {
 pub:
-	action      string // status | toggle | on | off | set | schedule | status-icon | status-text | backends
-	dry_run     bool
-	yes         bool
-	temperature int
-	schedule    string
-	from_min    int = -1
-	to_min      int = -1
+	action          string // status | toggle | on | off | set | schedule | override | sync | status-icon | status-text | backends
+	dry_run         bool
+	yes             bool
+	temperature     int
+	day_temp        int
+	night_temp      int
+	schedule        string
+	from_min        int = -1
+	to_min          int = -1
+	has_coords      bool
+	lat             f64
+	lon             f64
+	scheduled       bool
+	override_action string
 }
 
 // night_mode_report implements `appearance night-mode ...` natively.
 pub fn night_mode_report(opts NightModeOptions) CommandResult {
 	return night_mode_run(NightModeCmd{
-		verb:        opts.action
-		dry_run:     opts.dry_run
-		yes:         opts.yes
-		temperature: opts.temperature
-		schedule:    opts.schedule
-		from_min:    opts.from_min
-		to_min:      opts.to_min
+		verb:            opts.action
+		dry_run:         opts.dry_run
+		yes:             opts.yes
+		temperature:     opts.temperature
+		day_temp:        opts.day_temp
+		night_temp:      opts.night_temp
+		schedule:        opts.schedule
+		from_min:        opts.from_min
+		to_min:          opts.to_min
+		has_coords:      opts.has_coords
+		lat:             opts.lat
+		lon:             opts.lon
+		scheduled:       opts.scheduled
+		override_action: opts.override_action
 	})
 }

@@ -21,9 +21,10 @@ import os
 // core result + dispatch + help with Examples + unit tests, and
 // --json/--quiet/--dry-run semantics per cli/AGENTS.md.
 const known_commands = ['version', 'doctor', 'shell', 'appearance', 'config', 'package', 'update',
-	'backup', 'power', 'lock', 'hypr', 'plugin', 'hardware', 'audio', 'completion', 'welcome',
-	'mode', 'wallpaper', 'capture', 'apps', 'store', 'system', 'assistant', 'studio', 'gaming',
-	'bluetooth', 'recovery', 'agent', 'github', 'profile', 'playground', 'presenter', 'help']
+	'backup', 'power', 'lock', 'hypr', 'displays', 'plugin', 'hardware', 'audio', 'completion',
+	'welcome', 'mode', 'wallpaper', 'capture', 'apps', 'store', 'system', 'assistant', 'studio',
+	'gaming', 'bluetooth', 'recovery', 'agent', 'github', 'profile', 'playground', 'presenter',
+	'help']
 
 // dispatch is the testable entry point: it returns the process exit code and
 // never calls exit() itself. cmd/agent entry maps the return to exit(code).
@@ -128,6 +129,9 @@ pub fn dispatch(args []string) int {
 		}
 		'hypr' {
 			run_hypr(rest[1..], mode)
+		}
+		'displays' {
+			run_displays(rest[1..], mode)
 		}
 		'plugin' {
 			run_plugin(rest[1..], mode)
@@ -1744,13 +1748,20 @@ fn run_appearance_night_mode(args []string, mode hornero_core.RenderMode) int {
 			mode)
 	}
 	return render(hornero_core.night_mode_report(hornero_core.NightModeOptions{
-		action:      opts.leaf
-		dry_run:     opts.dry_run
-		yes:         opts.yes
-		temperature: opts.temperature
-		schedule:    opts.schedule
-		from_min:    opts.from_min
-		to_min:      opts.to_min
+		action:          opts.leaf
+		dry_run:         opts.dry_run
+		yes:             opts.yes
+		temperature:     opts.temperature
+		day_temp:        opts.day_temp
+		night_temp:      opts.night_temp
+		schedule:        opts.schedule
+		from_min:        opts.from_min
+		to_min:          opts.to_min
+		has_coords:      opts.has_coords
+		lat:             opts.lat
+		lon:             opts.lon
+		scheduled:       opts.scheduled
+		override_action: opts.override_action
 	}), mode)
 }
 
@@ -3008,6 +3019,63 @@ fn run_completion(args []string, mode hornero_core.RenderMode) int {
 		else {
 			return render_error(hornero_core.err_user('completion.unknown', 'unknown shell: ${args[0]} (bash, zsh, fish).\nExample: horneroctl completion bash'),
 				mode)
+		}
+	}
+}
+
+fn run_displays(args []string, mode hornero_core.RenderMode) int {
+	opts := parse_displays_cmd(args) or {
+		return render_error(hornero_core.err_usage('displays.usage', err.msg()), mode)
+	}
+	return match opts.action {
+		'status' {
+			render(hornero_core.displays_status_report(), mode)
+		}
+		'persist' {
+			render(hornero_core.displays_persist_report(hornero_core.DisplaysPersistOptions{
+				spec_json: opts.spec_json
+				spec_file: opts.spec_file
+				dry_run:   opts.dry_run
+				yes:       opts.yes
+			}), mode)
+		}
+		else {
+			match opts.profile_sub {
+				'list' {
+					render(hornero_core.displays_profile_list_report(), mode)
+				}
+				'show' {
+					render(hornero_core.displays_profile_show_report(opts.id), mode)
+				}
+				'save' {
+					render(hornero_core.displays_profile_save_report(hornero_core.DisplaysProfileSaveOptions{
+						id:        opts.id
+						name:      opts.name
+						spec_json: opts.spec_json
+						spec_file: opts.spec_file
+						dry_run:   opts.dry_run
+						yes:       opts.yes
+					}), mode)
+				}
+				'apply' {
+					render(hornero_core.displays_profile_apply_report(hornero_core.DisplaysProfileApplyOptions{
+						id:      opts.id
+						persist: opts.persist
+						dry_run: opts.dry_run
+						yes:     opts.yes
+					}), mode)
+				}
+				'match' {
+					render(hornero_core.displays_profile_match_report(), mode)
+				}
+				else {
+					render(hornero_core.displays_profile_delete_report(hornero_core.DisplaysProfileDeleteOptions{
+						id:      opts.id
+						dry_run: opts.dry_run
+						yes:     opts.yes
+					}), mode)
+				}
+			}
 		}
 	}
 }
