@@ -78,17 +78,25 @@ Examples:
 '
 		}
 		'compositor' {
-			return 'Usage: horneroctl compositor <detect> [--json]
+			return 'Usage: horneroctl compositor <detect|rules> [--json]
 
 Wayland compositor detection for hyprland, niri, mango, sway,
-scroll, miracle and labwc. Read-only; never changes anything.
+scroll, miracle and labwc. detect is read-only; rules list is
+read-only, rules add/remove need --dry-run or --yes and back up
+the target file before an atomic replace. labwc/miracle rules
+are list-only.
 
   detect      Socket-owner probe (/proc/net/unix) with a
               liveness-verified environment fallback
+  rules list|add|remove [--compositor KIND] [--file PATH]
+              [--match M] [--effect E] [--index N]
+              [--dry-run|--yes]
 
 Examples:
   horneroctl compositor detect
   horneroctl compositor detect --json
+  horneroctl compositor rules list --compositor niri --json
+  horneroctl compositor rules add --compositor sway --match app_id=kitty --effect floating enable --dry-run
 '
 		}
 		'compositor detect' {
@@ -103,6 +111,22 @@ the backend is unknown; use doctor --compositors for a verdict.
 Examples:
   horneroctl compositor detect
   horneroctl compositor detect --json
+'
+		}
+		'compositor rules' {
+			return 'Usage: horneroctl compositor rules <list|add|remove> [--compositor KIND] [--file PATH] [--match M] [--effect E] [--index N] [--dry-run|--yes] [--json]
+
+List window rules for niri, mango, sway, scroll, labwc and
+miracle (read-only). add/remove are supported for niri, sway,
+scroll and mango only, require --dry-run or --yes, create a
+timestamped backup beside the target, then replace atomically.
+Hyprland rules live under horneroctl hypr windows rules.
+
+Examples:
+  horneroctl compositor rules list --compositor niri
+  horneroctl compositor rules list --compositor sway --json
+  horneroctl compositor rules add --compositor niri --match app-id=kitty --effect open-floating=true --dry-run
+  horneroctl compositor rules remove --compositor sway --index 0 --yes
 '
 		}
 		'doctor' {
@@ -1570,6 +1594,8 @@ Examples:
                       Open the LXQt keyboard settings GUI
   keys [--category CAT] [--search TERM] [--dry-run]
                       List Hyprland keybindings, optionally filtered
+  keymap        XKB level-1 keysym probe (honest unavailable
+                      when libxkbcommon is not linked)
   rebind status
                       Count managed rebinds (JSON: remaps, undo depth)
   rebind list
@@ -1612,6 +1638,7 @@ Examples:
   horneroctl hardware keyboard settings --dry-run
   horneroctl hardware keyboard keys --search workspace
   horneroctl hardware keyboard keys --category=Window
+  horneroctl hardware keyboard keymap --json
   horneroctl hardware keyboard rebind status
   horneroctl hardware keyboard rebind set --old "SUPER + Return" --new "SUPER + X" --dry-run
   horneroctl hardware keyboard rebind list --json

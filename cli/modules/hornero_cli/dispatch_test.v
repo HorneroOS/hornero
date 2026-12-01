@@ -620,9 +620,14 @@ fn test_dispatch_compositor_detect_and_doctor_compositors() {
 	assert command_help('doctor').contains('--compositors')
 	leaf := parse_compositor_cmd(['detect']) or { panic(err) }
 	assert leaf == 'detect'
-	if _ := parse_compositor_cmd(['rules']) {
+	rleaf := parse_compositor_cmd(['rules', 'list']) or { panic(err) }
+	assert rleaf == 'rules'
+	if _ := parse_compositor_cmd(['bogus']) {
 		assert false, 'unknown compositor leaf must fail'
 	}
+	assert command_help('compositor rules').contains('Examples:')
+	assert command_help('compositor rules').contains('rules list')
+	assert dispatch(['horneroctl', '--json', 'hardware', 'keyboard', 'keymap']) == 1
 	dc := parse_doctor_cmd(['--compositors']) or { panic(err) }
 	assert dc.compositors && !dc.all && !dc.fix
 	if _ := parse_doctor_cmd(['--compositors', '--all']) {

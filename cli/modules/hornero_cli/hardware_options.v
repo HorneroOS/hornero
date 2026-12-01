@@ -345,11 +345,17 @@ pub fn parse_hardware_keyboard(args []string) !HardwareKeyboardOptions {
 		return error('missing subcommand.\nExample: horneroctl hardware keyboard layout --current')
 	}
 	leaf := args[0]
-	if leaf !in ['layout', 'settings', 'keys', 'rebind'] {
+	if leaf !in ['layout', 'settings', 'keys', 'rebind', 'keymap'] {
 		return error('unknown keyboard subcommand: ${leaf}.\nRun: horneroctl hardware keyboard --help')
 	}
 	if leaf == 'rebind' {
 		return parse_hardware_keyboard_rebind(args)
+	}
+	if leaf == 'keymap' {
+		for a in args[1..] {
+			return error('unexpected argument for keyboard keymap: ${a}.\nExample: horneroctl hardware keyboard keymap --json')
+		}
+		return HardwareKeyboardOptions{ leaf: 'keymap' }
 	}
 	mut current := false
 	mut get := false
