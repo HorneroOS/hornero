@@ -33,16 +33,28 @@ fn test_compositor_rules_list_niri_and_add_remove() {
 	assert parse_niri_window_rules(os.read_file(path) or { panic(err) }).len == 1
 }
 
-fn test_compositor_rules_labwc_mutation_honest() {
+fn test_compositor_rules_labwc_mutation_via_xml_writer() {
 	dir := rules_tmpdir()
 	defer { os.rmdir_all(dir) or {} }
 	path := os.join_path(dir, 'rc.xml')
-	os.write_file(path, '<windowRules><windowRule identifier="kitty"/></windowRules>') or { panic(err) }
+	doc := '<openbox_config><theme><name>Signal</name></theme><windowRules><windowRule identifier="kitty"/></windowRules></openbox_config>'
+	os.write_file(path, doc) or { panic(err) }
 	list := compositor_rules_result(CompositorRulesOptions{ action: 'list', compositor: 'labwc', file: path })
 	assert list.ok
-	add := compositor_rules_result(CompositorRulesOptions{ action: 'add', compositor: 'labwc', file: path, matcher: 'x', effect: 'y', yes: true })
-	assert !add.ok
-	assert add.message.contains('read-only')
+	no := compositor_rules_result(CompositorRulesOptions{ action: 'add', compositor: 'labwc', file: path, matcher: 'firefox', effect: 'ToggleFloating' })
+	assert !no.ok
+	add := compositor_rules_result(CompositorRulesOptions{ action: 'add', compositor: 'labwc', file: path, matcher: 'firefox', effect: 'ToggleFloating', yes: true })
+	assert add.ok
+	after := os.read_file(path) or { panic(err) }
+	assert after.contains('<theme><name>Signal</name></theme>')
+	assert parse_labwc_window_rules(after).len == 2
+	rm := compositor_rules_result(CompositorRulesOptions{ action: 'remove', compositor: 'labwc', file: path, index: 1, yes: true })
+	assert rm.ok
+	assert parse_labwc_window_rules(os.read_file(path) or { panic(err) }).len == 1
+	// miracle stays read-only honest
+	mir := compositor_rules_result(CompositorRulesOptions{ action: 'add', compositor: 'miracle', file: path, matcher: 'x', effect: 'y', yes: true })
+	assert !mir.ok
+	assert mir.message.contains('read-only')
 }
 
 fn test_compositor_rules_sway_recursive_include() {

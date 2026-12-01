@@ -78,18 +78,21 @@ Examples:
 '
 		}
 		'compositor' {
-			return 'Usage: horneroctl compositor <detect|rules> [--json]
+			return 'Usage: horneroctl compositor <detect|rules|keybinds> [--json]
 
 Wayland compositor detection for hyprland, niri, mango, sway,
 scroll, miracle and labwc. detect is read-only; rules list is
 read-only, rules add/remove need --dry-run or --yes and back up
-the target file before an atomic replace. labwc/miracle rules
-are list-only.
+the target file before an atomic replace. labwc rules/keybinds
+write through the rc.xml writer; miracle is list-only.
 
   detect      Socket-owner probe (/proc/net/unix) with a
               liveness-verified environment fallback
   rules list|add|remove [--compositor KIND] [--file PATH]
               [--match M] [--effect E] [--index N]
+              [--dry-run|--yes]
+  keybinds list|add|remove [--compositor KIND] [--file PATH]
+              [--combo C] [--command CMD] [--index N]
               [--dry-run|--yes]
 
 Examples:
@@ -118,9 +121,9 @@ Examples:
 
 List window rules for niri, mango, sway, scroll, labwc and
 miracle (read-only). add/remove are supported for niri, sway,
-scroll and mango only, require --dry-run or --yes, create a
-timestamped backup beside the target, then replace atomically.
-Hyprland rules live under horneroctl hypr windows rules.
+scroll, mango and labwc (rc.xml writer) only, require --dry-run
+or --yes, create a backup beside the target, then replace
+atomically. Hyprland rules live under horneroctl hypr windows rules.
 
 Examples:
   horneroctl compositor rules list --compositor niri
@@ -128,6 +131,9 @@ Examples:
   horneroctl compositor rules add --compositor niri --match app-id=kitty --effect open-floating=true --dry-run
   horneroctl compositor rules remove --compositor sway --index 0 --yes
 '
+		}
+		'compositor keybinds' {
+			return 'Usage: horneroctl compositor keybinds <list|add|remove> [--compositor KIND] [--file PATH] [--combo C] [--command CMD] [--index N] [--dry-run|--yes] [--json]\n\nList keybinds for niri, mango, sway, scroll, labwc and\nmiracle (read-only). add/remove are supported for niri, sway,\nscroll, mango and labwc (rc.xml writer) only, require\n--dry-run or --yes, create a backup beside the target, then\nreplace atomically. Miracle stays list-only (no verified YAML\nschema fixture in this repo). Hyprland keybinds live under\nhorneroctl hardware keyboard keys.\n\nExamples:\n  horneroctl compositor keybinds list --compositor niri\n  horneroctl compositor keybinds add --compositor sway --combo $mod+Return --command exec kitty --dry-run\n  horneroctl compositor keybinds add --compositor labwc --combo W-Return --command kitty --yes\n  horneroctl compositor keybinds remove --compositor mango --index 0 --yes\n'
 		}
 		'doctor' {
 			return 'Usage: horneroctl doctor [--all|--compositors] [--fix [--dry-run|--yes]] [--json]

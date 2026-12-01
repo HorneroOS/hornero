@@ -5,8 +5,9 @@ import os
 // Unified window-rules surface across compositors.
 // list is read-only. add/remove require --dry-run or --yes, write a
 // timestamped backup next to the target, then replace atomically.
-// labwc and miracle are list-only here: their mutation shapes are not
-// round-trip safe as text edits, so mutation fails honestly.
+// labwc mutation goes through the rc.xml writer in labwc_xml.v
+// (round-trip safe surgical edits). miracle stays list-only: no
+// verified YAML schema fixture exists in this repo.
 
 // CompositorRulesOptions { is a public compositor-format helper.
 pub struct CompositorRulesOptions {
@@ -54,7 +55,7 @@ pub fn parse_rules_for(kind CompositorKind, text string) []RuleEntry {
 }
 
 fn rules_mutation_supported(kind CompositorKind) bool {
-	return kind in [.niri, .sway, .scroll, .mango]
+	return kind in [.niri, .sway, .scroll, .mango, .labwc]
 }
 
 fn render_rule_for(kind CompositorKind, matcher string, effect string) string {
@@ -62,6 +63,7 @@ fn render_rule_for(kind CompositorKind, matcher string, effect string) string {
 		.niri { render_niri_window_rule(matcher, effect) }
 		.sway, .scroll { render_sway_window_rule(matcher, effect) }
 		.mango { render_mango_window_rule(matcher, effect) }
+		.labwc { '<windowRule identifier="${matcher}"><action name="${effect}"/></windowRule>' }
 		else { '' }
 	}
 }
@@ -140,15 +142,23 @@ pub fn compositor_rules_result(opts CompositorRulesOptions) CommandResult {
 	rules := parse_rules_for(kind, text)
 	mut new_text := ''
 	if opts.action == 'add' {
-		rendered := render_rule_for(kind, opts.matcher, opts.effect)
-		new_text = text
-		if new_text.len > 0 && !new_text.ends_with('\n') { new_text += '\n' }
-		new_text += rendered
+		if kind == .labwc {
+			new_text = labwc_add_window_rule(text, opts.matcher, opts.effect)
+		} else {
+			rendered := render_rule_for(kind, opts.matcher, opts.effect)
+			new_text = text
+			if new_text.len > 0 && !new_text.ends_with('\n') { new_text += '\n' }
+			new_text += rendered
+		}
 	} else {
 		if opts.index >= rules.len {
 			return fail_result('compositor rules', 'index ${opts.index} out of range (${rules.len} rules in ${path}).')
 		}
-		new_text = remove_rule_from_text(kind, text, rules, opts.index)
+		if kind == .labwc {
+			new_text = labwc_remove_window_rule(text, opts.index)
+		} else {
+			new_text = remove_rule_from_text(kind, text, rules, opts.index)
+		}
 	}
 	if opts.dry_run {
 		return ok_result('compositor rules', 'Would write ${path} (${opts.action}):\n${new_text}', {

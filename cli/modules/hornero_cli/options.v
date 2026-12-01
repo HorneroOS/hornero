@@ -1069,7 +1069,7 @@ pub fn parse_welcome(args []string) !WelcomeCmdOptions {
 
 pub fn parse_compositor_cmd(args []string) !string {
 	if args.len == 0 {
-		return error('expected detect or rules.\nExample: horneroctl compositor detect --json')
+		return error('expected detect, rules or keybinds.\nExample: horneroctl compositor detect --json')
 	}
 	if args[0] == 'detect' {
 		for a in args[1..] {
@@ -1080,6 +1080,10 @@ pub fn parse_compositor_cmd(args []string) !string {
 	if args[0] == 'rules' {
 		_ := parse_compositor_rules_cmd(args[1..])!
 		return 'rules'
+	}
+	if args[0] == 'keybinds' {
+		_ := parse_compositor_keybinds_cmd(args[1..])!
+		return 'keybinds'
 	}
 	return error('unknown compositor subcommand: ${args[0]}.\nExample: horneroctl compositor detect --json')
 }
@@ -1278,5 +1282,100 @@ pub fn parse_update_cmd(args []string) !hornero_core.UpdateOptions {
 		no_aur:      no_aur
 		no_flatpak:  no_flatpak
 		no_snapshot: no_snapshot
+	}
+}
+
+// CompositorKeybindsCmdOptions covers compositor keybinds arguments.
+pub struct CompositorKeybindsCmdOptions {
+pub:
+	action     string
+	compositor string
+	file       string
+	combo      string
+	command    string
+	index      int = -1
+	dry_run    bool
+	yes        bool
+}
+
+// parse_compositor_keybinds_cmd parses compositor keybinds arguments.
+pub fn parse_compositor_keybinds_cmd(args []string) !CompositorKeybindsCmdOptions {
+	if args.len == 0 {
+		return error('expected list, add or remove.\nExample: horneroctl compositor keybinds list --compositor niri')
+	}
+	action := args[0]
+	if action !in ['list', 'add', 'remove'] {
+		return error('unknown keybinds action: ${action}.\nExample: horneroctl compositor keybinds list --compositor niri')
+	}
+	mut compositor := ''
+	mut file := ''
+	mut combo := ''
+	mut command := ''
+	mut index := -1
+	mut dry_run := false
+	mut yes := false
+	mut i := 1
+	for i < args.len {
+		a := args[i]
+		if a == '--dry-run' {
+			dry_run = true
+			i++
+			continue
+		}
+		if a == '--yes' {
+			yes = true
+			i++
+			continue
+		}
+		if a == '--compositor' || a.starts_with('--compositor=') {
+			v, ni := hw_take_value(args, i, 'compositor', 'horneroctl compositor keybinds list --compositor niri')!
+			compositor = v
+			i = ni
+			continue
+		}
+		if a == '--file' || a.starts_with('--file=') {
+			v, ni := hw_take_value(args, i, 'file', 'horneroctl compositor keybinds list --file /path/config')!
+			file = v
+			i = ni
+			continue
+		}
+		if a == '--combo' || a.starts_with('--combo=') {
+			v, ni := hw_take_value(args, i, 'combo', 'horneroctl compositor keybinds add --combo Mod+T --command spawn kitty')!
+			combo = v
+			i = ni
+			continue
+		}
+		if a == '--command' || a.starts_with('--command=') {
+			v, ni := hw_take_value(args, i, 'command', 'horneroctl compositor keybinds add --combo Mod+T --command spawn kitty')!
+			command = v
+			i = ni
+			continue
+		}
+		if a == '--index' || a.starts_with('--index=') {
+			v, ni := hw_take_value(args, i, 'index', 'horneroctl compositor keybinds remove --index 0')!
+			index = v.int()
+			i = ni
+			continue
+		}
+		if a.starts_with('-') {
+			return error('unknown flag for compositor keybinds: ${a}.\nExample: horneroctl compositor keybinds list --compositor niri --json')
+		}
+		return error('unexpected argument for compositor keybinds: ${a}.\nExample: horneroctl compositor keybinds list --compositor niri')
+	}
+	if compositor.len == 0 {
+		compositor = 'niri'
+	}
+	if dry_run && yes {
+		return error('cannot combine --dry-run and --yes.\nExample: horneroctl compositor keybinds add --compositor niri --combo Mod+T --command x --dry-run')
+	}
+	return CompositorKeybindsCmdOptions{
+		action:     action
+		compositor: compositor
+		file:       file
+		combo:      combo
+		command:    command
+		index:      index
+		dry_run:    dry_run
+		yes:        yes
 	}
 }
