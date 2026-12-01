@@ -19,8 +19,10 @@ appearance hyprland
 appearance hyprlock
 appearance night-mode
 appearance night-mode backends
+appearance night-mode override resume
 appearance night-mode schedule clear
 appearance night-mode schedule set
+appearance night-mode schedule solar
 appearance night-mode set
 appearance night-mode status
 appearance night-mode toggle
@@ -65,6 +67,9 @@ assistant workspace list
 assistant workspace reveal
 assistant workspace use
 backup create
+capture color
+capture ocr
+capture ocr-langs list
 capture record pause
 capture record start
 capture record stop
@@ -72,6 +77,12 @@ capture screenshot
 capture status
 config gui
 config snapshot restore
+displays persist
+displays profile apply
+displays profile delete
+displays profile list
+displays profile save
+displays status
 hardware battery monitor
 hardware bluetooth agent-respond
 hardware bluetooth power
