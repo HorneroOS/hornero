@@ -141,7 +141,111 @@ pub fn run_doctor() []DoctorCheck {
 	}
 	checks << appearance_doctor_checks()
 	checks << grub_boot_menu_doctor_checks('/usr/lib/modules', '/boot', '/boot/grub/grub.cfg')
+	checks << wifi_powersave_live_checks()
 	return checks
+}
+
+// WifiConnectionPowersave is one active Wi-Fi connection and its raw
+// 802-11-wireless.powersave value as reported by NetworkManager
+// ('default', 'ignore', 'enable', 'disable' or '-1'..'2').
+pub struct WifiConnectionPowersave {
+pub:
+	name      string
+	powersave string
+}
+
+fn wifi_powersave_is_disabled(value string) bool {
+	v := value.trim_space().to_lower()
+	return v == '2' || v == 'disable' || v == 'disabled'
+}
+
+// wifi_powersave_doctor_checks warns when an rtw89 adapter relies on
+// Wi-Fi power save. The rtw89_8852ce firmware is known to spam
+// 'firmware failed to ack for leaving ps mode' / SER errors and drop
+// the link when power save is left at the default; doctor only
+// recommends the exact per-connection fix, it never changes it.
+// Returns no checks without an rtw89 adapter or active Wi-Fi.
+pub fn wifi_powersave_doctor_checks(has_rtw89 bool, connections []WifiConnectionPowersave) []DoctorCheck {
+	if !has_rtw89 || connections.len == 0 {
+		return []DoctorCheck{}
+	}
+	mut checks := []DoctorCheck{}
+	for conn in connections {
+		if wifi_powersave_is_disabled(conn.powersave) {
+			checks << DoctorCheck{
+				name:   'wifi-powersave'
+				ok:     true
+				detail: 'rtw89 Wi-Fi power save disabled on connection "${conn.name}"'
+			}
+		} else {
+			shown := conn.powersave.trim_space()
+			label := if shown.len == 0 { 'unset' } else { shown }
+			safe_name := conn.name.replace('"', '\\"')
+			checks << DoctorCheck{
+				name:   'wifi-powersave'
+				ok:     true
+				warn:   true
+				detail: 'rtw89 Wi-Fi power save is "${label}" on connection "${conn.name}" (rtw89 power-save firmware instability) — run: nmcli connection modify "${safe_name}" 802-11-wireless.powersave 2'
+			}
+		}
+	}
+	return checks
+}
+
+fn has_rtw89_adapter() bool {
+	if os.is_dir('/sys/module/rtw89_8852ce') || os.is_dir('/sys/module/rtw89_core') {
+		return true
+	}
+	modules := os.read_file('/proc/modules') or { return false }
+	for line in modules.split_into_lines() {
+		if line.starts_with('rtw89') {
+			return true
+		}
+	}
+	return false
+}
+
+fn wifi_powersave_live_checks() []DoctorCheck {
+	if !has_rtw89_adapter() {
+		return []DoctorCheck{}
+	}
+	nmcli := find_on_path('nmcli')
+	if nmcli.len == 0 {
+		return []DoctorCheck{}
+	}
+	list := run_exec(ExecSpec{
+		prog:        nmcli
+		args:        ['-t', '-f', 'NAME,TYPE', 'connection', 'show', '--active']
+		timeout_sec: 5
+	})
+	if !list.ok {
+		return []DoctorCheck{}
+	}
+	mut connections := []WifiConnectionPowersave{}
+	for raw_line in list.output.split_into_lines() {
+		line := raw_line.trim_space()
+		if line.len == 0 {
+			continue
+		}
+		idx := line.last_index(':') or { continue }
+		if line[idx + 1..] != '802-11-wireless' {
+			continue
+		}
+		name := line[..idx].replace('\\:', ':')
+		ps := run_exec(ExecSpec{
+			prog:        nmcli
+			args:        ['-g', '802-11-wireless.powersave', 'connection', 'show', name]
+			timeout_sec: 5
+		})
+		if !ps.ok {
+			continue
+		}
+		connections << WifiConnectionPowersave{
+			name:      name
+			powersave: ps.output.trim_space()
+		}
+	}
+	return wifi_powersave_doctor_checks(true, connections)
 }
 
 // grub_boot_menu_doctor_checks detects a stale GRUB menu where an installed
