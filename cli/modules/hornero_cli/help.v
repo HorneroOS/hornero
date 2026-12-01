@@ -11,6 +11,7 @@ Usage: horneroctl [--json|--quiet] <command> [options]
 Commands:
   version       Print version
   doctor        Read-only environment health checks
+  compositor    Wayland compositor detection (detect)
   shell         Desktop shell integration (status, ipc, preset, lifecycle, logs)
   appearance    Hornero Signal appearance (status, sync, doctor, theme, scheme, colors, night-mode, gtk, hyprlock)
   config        Configuration paths, values, validation, snapshots
@@ -76,14 +77,44 @@ Examples:
   horneroctl version --json
 '
 		}
+		'compositor' {
+			return 'Usage: horneroctl compositor <detect> [--json]
+
+Wayland compositor detection for hyprland, niri, mango, sway,
+scroll, miracle and labwc. Read-only; never changes anything.
+
+  detect      Socket-owner probe (/proc/net/unix) with a
+              liveness-verified environment fallback
+
+Examples:
+  horneroctl compositor detect
+  horneroctl compositor detect --json
+'
+		}
+		'compositor detect' {
+			return 'Usage: horneroctl compositor detect [--json]
+
+Detect the active compositor: primary /proc/net/unix socket-owner
+probe, then a liveness-verified env fallback (stale variables are
+skipped). Reports backend, socket, pid, comm, env_fallback and
+honest wlr-* protocol status (not-implemented). Exit 0 even when
+the backend is unknown; use doctor --compositors for a verdict.
+
+Examples:
+  horneroctl compositor detect
+  horneroctl compositor detect --json
+'
+		}
 		'doctor' {
-			return 'Usage: horneroctl doctor [--all] [--fix [--dry-run|--yes]] [--json]
+			return 'Usage: horneroctl doctor [--all|--compositors] [--fix [--dry-run|--yes]] [--json]
 
 Read-only health checks: a recognized Wayland compositor session
 (Hyprland or Niri), required binaries, shell configuration, installed terminal
 choices, and whether the selected Hornero Shell terminal is available. Never
 changes anything unless --fix --yes is explicitly passed.
 
+  --compositors  Per-compositor readiness across all 7 backends
+                 (wlr-* protocols reported honestly as not-implemented)
   --all       Aggregate core desktop checks with recovery, store, bluetooth,
               and gaming/studio domain doctors (when applicable)
   --fix       Repair deterministic user-space papercuts (seed user config,
@@ -100,6 +131,7 @@ Exit codes:
 Examples:
   horneroctl doctor
   horneroctl doctor --all --json
+  horneroctl doctor --compositors --json
   horneroctl doctor --fix --dry-run
   horneroctl doctor --fix --yes
 '
@@ -2532,7 +2564,7 @@ Examples:
 pub fn bash_completion() string {
 	return '# horneroctl bash completion
 _horneroctl_completions() {
-  local cur cmds="version doctor shell appearance config package update backup power lock hypr displays plugin hardware audio bluetooth completion welcome mode wallpaper capture apps store system assistant studio gaming recovery agent github profile playground presenter help"
+  local cur cmds="version doctor compositor shell appearance config package update backup power lock hypr displays plugin hardware audio bluetooth completion welcome mode wallpaper capture apps store system assistant studio gaming recovery agent github profile playground presenter help"
   cur="\${COMP_WORDS[COMP_CWORD]}"
   if [ \$COMP_CWORD -eq 1 ]; then
     COMPREPLY=(\$(compgen -W "\$cmds" -- "\$cur"))
@@ -2546,7 +2578,7 @@ pub fn zsh_completion() string {
 	return '#compdef horneroctl
 _horneroctl() {
   local -a cmds
-	cmds=(version doctor shell appearance config package update backup power lock hypr displays plugin hardware audio bluetooth completion welcome mode wallpaper capture apps store system assistant studio gaming recovery agent github profile playground presenter help)
+	cmds=(version doctor compositor shell appearance config package update backup power lock hypr displays plugin hardware audio bluetooth completion welcome mode wallpaper capture apps store system assistant studio gaming recovery agent github profile playground presenter help)
   _describe "command" cmds
 }
 _horneroctl
@@ -2557,6 +2589,7 @@ pub fn fish_completion() string {
 	return '# horneroctl fish completion
 complete -c horneroctl -f -n __fish_use_subcommand -a version -d "Print version"
 complete -c horneroctl -f -n __fish_use_subcommand -a doctor -d "Health checks"
+complete -c horneroctl -f -n __fish_use_subcommand -a compositor -d "Compositor detection"
 complete -c horneroctl -f -n __fish_use_subcommand -a shell -d "Shell integration"
 complete -c horneroctl -f -n __fish_use_subcommand -a appearance -d "Appearance controls"
 complete -c horneroctl -f -n __fish_use_subcommand -a config -d "Configuration"

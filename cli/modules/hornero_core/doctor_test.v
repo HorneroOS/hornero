@@ -180,3 +180,21 @@ fn test_doctor_fix_packaged_bin_fallbacks() {
 	assert resolve_hornero_appearance_bin() == '/usr/share/hornero/bin/hornero-appearance'
 	assert resolve_flathub_ensure_bin() == '/usr/share/hornero/bin/hornero-flathub-ensure'
 }
+
+fn test_compositor_doctor_checks_honest() {
+	known := compositor_doctor_checks(CompositorDetection{
+		kind:   .niri
+		socket: '/run/niri.sock'
+		pid:    42
+		comm:   'niri'
+		source: 'socket-owner:/proc/net/unix'
+	})
+	assert known.len == 4
+	assert known[0].ok && known[0].name == 'compositor-detected'
+	wlr := known.filter(it.name == 'wlr-protocols')
+	assert wlr.len == 1 && wlr[0].warn && wlr[0].detail.contains('not-implemented')
+	unknown := compositor_doctor_checks(CompositorDetection{ kind: .unknown, source: 'none' })
+	assert !unknown[0].ok
+	res := doctor_cmd_result(DoctorOptions{ compositors: true })
+	assert res.data['wlr_gamma_control'] == 'not-implemented'
+}

@@ -272,10 +272,98 @@ pub fn doctor_result(checks []DoctorCheck) CommandResult {
 
 pub struct DoctorOptions {
 pub:
-	all     bool
-	fix     bool
-	dry_run bool
-	yes     bool
+	all         bool
+	fix         bool
+	dry_run     bool
+	yes         bool
+	compositors bool
+}
+
+// compositor_doctor_checks reports honest per-compositor readiness.
+// wlr-* protocol clients are not implemented: reported as warn, never ok.
+pub fn compositor_doctor_checks(d CompositorDetection) []DoctorCheck {
+	mut checks := []DoctorCheck{}
+	if d.kind == .unknown {
+		checks << DoctorCheck{
+			name:   'compositor-detected'
+			ok:     false
+			detail: 'no live compositor socket owner or verified env fallback found'
+		}
+	} else {
+		checks << DoctorCheck{
+			name:   'compositor-detected'
+			ok:     true
+			detail: 'backend=${d.backend()} source=${d.source}'
+		}
+	}
+	if d.kind != .unknown && !d.env_fallback {
+		checks << DoctorCheck{
+			name:   'compositor-socket-owner'
+			ok:     true
+			detail: 'socket=${d.socket} pid=${d.pid} comm=${d.comm}'
+		}
+	} else if d.kind != .unknown {
+		checks << DoctorCheck{
+			name:   'compositor-socket-owner'
+			ok:     true
+			warn:   true
+			detail: 'socket-owner probe missed; verified env fallback used (${d.source})'
+		}
+	} else {
+		checks << DoctorCheck{
+			name:   'compositor-socket-owner'
+			ok:     false
+			detail: 'no Wayland socket owner resolved from /proc/net/unix'
+		}
+	}
+	bin := compositor_ipc_binary(d.kind)
+	if bin.len > 0 && find_on_path(bin).len > 0 {
+		checks << DoctorCheck{
+			name:   'compositor-ipc-binary'
+			ok:     true
+			detail: '${bin} found on PATH'
+		}
+	} else if bin.len > 0 {
+		checks << DoctorCheck{
+			name:   'compositor-ipc-binary'
+			ok:     true
+			warn:   true
+			detail: '${bin} not found on PATH; detection-only for ${d.backend()}'
+		}
+	} else {
+		checks << DoctorCheck{
+			name:   'compositor-ipc-binary'
+			ok:     true
+			warn:   true
+			detail: 'no compositor detected; IPC binary check skipped'
+		}
+	}
+	checks << DoctorCheck{
+		name:   'wlr-protocols'
+		ok:     true
+		warn:   true
+		detail: 'wlr-output-management, wlr-output-power, wlr-gamma-control and wlr-screencopy are not-implemented in horneroctl yet'
+	}
+	return checks
+}
+
+pub fn doctor_compositors_result() CommandResult {
+	det := detect_compositor_detailed()
+	res := doctor_result(compositor_doctor_checks(det))
+	mut data := res.data.clone()
+	data['backend'] = det.backend()
+	data['source'] = det.source
+	data['env_fallback'] = det.env_fallback.str()
+	data['wlr_output_management'] = 'not-implemented'
+	data['wlr_output_power'] = 'not-implemented'
+	data['wlr_gamma_control'] = 'not-implemented'
+	data['wlr_screencopy'] = 'not-implemented'
+	return CommandResult{
+		command: res.command
+		ok:      res.ok
+		message: res.message
+		data:    data
+	}
 }
 
 struct DoctorDomainSummary {
@@ -603,6 +691,9 @@ pub fn doctor_fix_result(opts DoctorOptions) CommandResult {
 pub fn doctor_cmd_result(opts DoctorOptions) CommandResult {
 	if opts.fix {
 		return doctor_fix_result(opts)
+	}
+	if opts.compositors {
+		return doctor_compositors_result()
 	}
 	if opts.all {
 		return doctor_all_result()

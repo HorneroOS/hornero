@@ -490,7 +490,7 @@ pub fn displays_inspect_live() ([]DisplayOutputConfig, string) {
 			}
 			return outs, comp
 		}
-		.unknown {
+		.mango, .sway, .scroll, .miracle, .labwc, .unknown {
 			return []DisplayOutputConfig{}, comp
 		}
 	}

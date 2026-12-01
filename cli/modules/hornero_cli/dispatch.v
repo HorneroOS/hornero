@@ -20,8 +20,8 @@ import os
 // Each future leaf needs the same treatment as below: a verified backend,
 // core result + dispatch + help with Examples + unit tests, and
 // --json/--quiet/--dry-run semantics per cli/AGENTS.md.
-const known_commands = ['version', 'doctor', 'shell', 'appearance', 'config', 'package', 'update',
-	'backup', 'power', 'lock', 'hypr', 'displays', 'plugin', 'hardware', 'audio', 'completion',
+const known_commands = ['version', 'doctor', 'compositor', 'shell', 'appearance', 'config', 'package',
+	'update', 'backup', 'power', 'lock', 'hypr', 'displays', 'plugin', 'hardware', 'audio', 'completion',
 	'welcome', 'mode', 'wallpaper', 'capture', 'apps', 'store', 'system', 'assistant', 'studio',
 	'gaming', 'bluetooth', 'recovery', 'agent', 'github', 'profile', 'playground', 'presenter',
 	'help']
@@ -102,6 +102,9 @@ pub fn dispatch(args []string) int {
 	return match first {
 		'doctor' {
 			run_doctor_cmd(rest[1..], mode)
+		}
+		'compositor' {
+			run_compositor_cmd(rest[1..], mode)
 		}
 		'shell' {
 			run_shell(rest[1..], mode)
@@ -1988,6 +1991,13 @@ fn run_config_gui(args []string, mode hornero_core.RenderMode) int {
 		pane:    opts.pane
 		dry_run: opts.dry_run
 	}), mode)
+}
+
+fn run_compositor_cmd(args []string, mode hornero_core.RenderMode) int {
+	_ := parse_compositor_cmd(args) or {
+		return render_error(hornero_core.err_usage('compositor.usage', err.msg()), mode)
+	}
+	return render(hornero_core.compositor_detect_result(), mode)
 }
 
 fn run_doctor_cmd(args []string, mode hornero_core.RenderMode) int {
