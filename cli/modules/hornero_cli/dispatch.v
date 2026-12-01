@@ -2673,6 +2673,9 @@ fn run_wallpaper(args []string, mode hornero_core.RenderMode) int {
 				limit:     opts.limit
 				min_width: opts.min_width
 				color:     opts.color
+				page:      opts.page
+				offset:    opts.offset
+				no_cache:  opts.no_cache
 				dry_run:   opts.dry_run
 			}), mode)
 		}
@@ -2683,6 +2686,12 @@ fn run_wallpaper(args []string, mode hornero_core.RenderMode) int {
 				dest:    opts.dest
 				dry_run: opts.dry_run
 				yes:     opts.yes
+			}), mode)
+		}
+		'thumb' {
+			return render(hornero_core.wallpaper_thumb_report(hornero_core.WallpaperThumbOptions{
+				url:     opts.path
+				dry_run: opts.dry_run
 			}), mode)
 		}
 		else {
