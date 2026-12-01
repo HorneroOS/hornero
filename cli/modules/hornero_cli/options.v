@@ -1067,15 +1067,32 @@ pub fn parse_welcome(args []string) !WelcomeCmdOptions {
 	}
 }
 
+pub fn parse_compositor_cmd(args []string) !string {
+	if args.len == 0 {
+		return error('expected detect.\nExample: horneroctl compositor detect --json')
+	}
+	if args[0] != 'detect' {
+		return error('unknown compositor subcommand: ${args[0]}.\nExample: horneroctl compositor detect --json')
+	}
+	for a in args[1..] {
+		return error('unexpected argument for compositor detect: ${a}.\nExample: horneroctl compositor detect --json')
+	}
+	return 'detect'
+}
+
 pub fn parse_doctor_cmd(args []string) !hornero_core.DoctorOptions {
 	mut all := false
 	mut fix := false
 	mut dry_run := false
 	mut yes := false
+	mut compositors := false
 	for a in args {
 		match a {
 			'--all' {
 				all = true
+			}
+			'--compositors' {
+				compositors = true
 			}
 			'--fix' {
 				fix = true
@@ -1094,6 +1111,9 @@ pub fn parse_doctor_cmd(args []string) !hornero_core.DoctorOptions {
 			}
 		}
 	}
+	if compositors && (all || fix || dry_run || yes) {
+		return error('--compositors cannot be combined with --all/--fix.\nExample: horneroctl doctor --compositors --json')
+	}
 	if (dry_run || yes) && !fix {
 		return error('--dry-run and --yes require --fix.\nExample: horneroctl doctor --fix --dry-run')
 	}
@@ -1104,10 +1124,11 @@ pub fn parse_doctor_cmd(args []string) !hornero_core.DoctorOptions {
 		return error('cannot combine --all and --fix.\nExample: horneroctl doctor --fix --dry-run')
 	}
 	return hornero_core.DoctorOptions{
-		all:     all
-		fix:     fix
-		dry_run: dry_run
-		yes:     yes
+		all:         all
+		fix:         fix
+		dry_run:     dry_run
+		yes:         yes
+		compositors: compositors
 	}
 }
 

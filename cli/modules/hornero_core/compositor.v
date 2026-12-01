@@ -3,21 +3,51 @@ module hornero_core
 import os
 import x.json2
 
-// Compositor abstraction supporting both Hyprland (`hyprctl`) and Niri
-// (`niri msg --json`) for monitor/window queries and window focus.
+// Compositor abstraction for the seven supported Wayland compositors.
+// Detection is socket-owner first (/proc/net/unix) with a liveness-verified
+// environment fallback; monitor/window adapters exist only where noted.
 
 pub enum CompositorKind {
 	unknown
 	hyprland
 	niri
+	mango
+	sway
+	scroll
+	miracle
+	labwc
 }
 
 pub fn (k CompositorKind) str() string {
 	return match k {
 		.hyprland { 'hyprland' }
 		.niri { 'niri' }
+		.mango { 'mango' }
+		.sway { 'sway' }
+		.scroll { 'scroll' }
+		.miracle { 'miracle' }
+		.labwc { 'labwc' }
 		.unknown { 'unknown' }
 	}
+}
+
+// compositor_kind_from_name maps a canonical backend id to its kind.
+pub fn compositor_kind_from_name(name string) CompositorKind {
+	return match name.trim_space().to_lower() {
+		'hyprland' { .hyprland }
+		'niri' { .niri }
+		'mango', 'mangowc' { .mango }
+		'sway' { .sway }
+		'scroll' { .scroll }
+		'miracle', 'miracle-wm', 'miraclewm' { .miracle }
+		'labwc' { .labwc }
+		else { .unknown }
+	}
+}
+
+// compositor_kind_from_comm maps a /proc/<pid>/comm value to its kind.
+pub fn compositor_kind_from_comm(comm string) CompositorKind {
+	return compositor_kind_from_name(comm)
 }
 
 pub struct CompositorMonitor {
@@ -38,17 +68,291 @@ pub:
 	focused   bool
 }
 
-// active_compositor identifies the session from compositor-owned environment.
-// Prefer Niri when nested sessions inherit a parent's Hyprland signature.
-// Unknown compositors remain unknown until an adapter is implemented.
+// CompositorEnv carries every session hint used by verified detection.
+pub struct CompositorEnv {
+pub:
+	mango_sig       string
+	niri_socket     string
+	scrollsock      string
+	miraclesock     string
+	i3sock          string
+	swaysock        string
+	labwc_pid       string
+	hypr_sig        string
+	xdg_runtime_dir string
+	wayland_display string
+	current_desktop string
+}
+
+// CompositorDetection is the honest result of one detection pass.
+pub struct CompositorDetection {
+pub:
+	kind         CompositorKind
+	socket       string
+	pid          int
+	comm         string
+	env_fallback bool
+	source       string
+}
+
+pub fn (d CompositorDetection) backend() string {
+	return d.kind.str()
+}
+
+// compositor_env_from_os snapshots the live session environment.
+pub fn compositor_env_from_os() CompositorEnv {
+	return CompositorEnv{
+		mango_sig:       os.getenv('MANGO_INSTANCE_SIGNATURE')
+		niri_socket:     os.getenv('NIRI_SOCKET')
+		scrollsock:      os.getenv('SCROLLSOCK')
+		miraclesock:     os.getenv('MIRACLESOCK')
+		i3sock:          os.getenv('I3SOCK')
+		swaysock:        os.getenv('SWAYSOCK')
+		labwc_pid:       os.getenv('LABWC_PID')
+		hypr_sig:        os.getenv('HYPRLAND_INSTANCE_SIGNATURE')
+		xdg_runtime_dir: os.getenv('XDG_RUNTIME_DIR')
+		wayland_display: os.getenv('WAYLAND_DISPLAY')
+		current_desktop: os.getenv('XDG_CURRENT_DESKTOP')
+	}
+}
+
+// wayland_socket_path resolves WAYLAND_DISPLAY to an absolute socket path.
+pub fn wayland_socket_path(env CompositorEnv) string {
+	display := if env.wayland_display.trim_space().len > 0 {
+		env.wayland_display.trim_space()
+	} else {
+		'wayland-0'
+	}
+	if display.starts_with('/') {
+		return display
+	}
+	if env.xdg_runtime_dir.trim_space().len == 0 {
+		return display
+	}
+	return os.join_path(env.xdg_runtime_dir.trim_space(), display)
+}
+
+// parse_proc_net_unix_inode returns the listening inode for socket_path
+// from /proc/net/unix contents, or '' when absent.
+pub fn parse_proc_net_unix_inode(content string, socket_path string) string {
+	for line in content.split_into_lines() {
+		fields := line.fields()
+		if fields.len < 8 {
+			continue
+		}
+		// Columns: Num RefCount Protocol Flags Type St Inode Path
+		if fields[7..].join(' ') == socket_path && fields[5] == '01' {
+			return fields[6]
+		}
+	}
+	return ''
+}
+
+// pid_for_socket_inode finds the pid owning socket:[inode] among fd targets.
+pub fn pid_for_socket_inode(fd_targets map[int][]string, inode string) int {
+	if inode.len == 0 {
+		return 0
+	}
+	needle := 'socket:[${inode}]'
+	mut pids := fd_targets.keys()
+	pids.sort()
+	for pid in pids {
+		for target in fd_targets[pid] {
+			if target == needle {
+				return pid
+			}
+		}
+	}
+	return 0
+}
+
+// detect_from_verified_env applies the strict-priority, liveness-verified
+// environment fallback. live_sockets holds socket paths proven to exist;
+// pid_comms maps pid strings to verified /proc/<pid>/comm values.
+pub fn detect_from_verified_env(env CompositorEnv, live_sockets []string, pid_comms map[string]string) CompositorDetection {
+	desktop := env.current_desktop.to_lower()
+	live := fn [live_sockets] (p string) bool {
+		return p.trim_space().len > 0 && p.trim_space() in live_sockets
+	}
+	if live(env.mango_sig) {
+		return CompositorDetection{
+			kind:         .mango
+			socket:       env.mango_sig.trim_space()
+			env_fallback: true
+			source:       'env:MANGO_INSTANCE_SIGNATURE'
+		}
+	}
+	if live(env.niri_socket) {
+		return CompositorDetection{
+			kind:         .niri
+			socket:       env.niri_socket.trim_space()
+			env_fallback: true
+			source:       'env:NIRI_SOCKET'
+		}
+	}
+	if live(env.scrollsock) {
+		return CompositorDetection{
+			kind:         .scroll
+			socket:       env.scrollsock.trim_space()
+			env_fallback: true
+			source:       'env:SCROLLSOCK'
+		}
+	}
+	if live(env.miraclesock) {
+		return CompositorDetection{
+			kind:         .miracle
+			socket:       env.miraclesock.trim_space()
+			env_fallback: true
+			source:       'env:MIRACLESOCK'
+		}
+	}
+	if live(env.i3sock) && desktop.contains('miracle') {
+		return CompositorDetection{
+			kind:         .miracle
+			socket:       env.i3sock.trim_space()
+			env_fallback: true
+			source:       'env:I3SOCK'
+		}
+	}
+	if live(env.swaysock) {
+		kind := if desktop.contains('scroll') {
+			CompositorKind.scroll
+		} else if desktop.contains('miracle') {
+			CompositorKind.miracle
+		} else {
+			CompositorKind.sway
+		}
+		return CompositorDetection{
+			kind:         kind
+			socket:       env.swaysock.trim_space()
+			env_fallback: true
+			source:       'env:SWAYSOCK'
+		}
+	}
+	pid_key := env.labwc_pid.trim_space()
+	if pid_key.len > 0 && (pid_comms[pid_key] or { '' }).trim_space() == 'labwc' {
+		return CompositorDetection{
+			kind:         .labwc
+			pid:          pid_key.int()
+			comm:         'labwc'
+			env_fallback: true
+			source:       'env:LABWC_PID'
+		}
+	}
+	if env.hypr_sig.trim_space().len > 0 && env.xdg_runtime_dir.trim_space().len > 0 {
+		hypr_socket := os.join_path(env.xdg_runtime_dir.trim_space(), 'hypr',
+			env.hypr_sig.trim_space(), '.socket.sock')
+		if live(hypr_socket) {
+			return CompositorDetection{
+				kind:         .hyprland
+				socket:       hypr_socket
+				env_fallback: true
+				source:       'env:HYPRLAND_INSTANCE_SIGNATURE'
+			}
+		}
+	}
+	// Desktop hint only: never overrides a live socket owner.
+	kind := compositor_kind_from_desktop_hint(desktop)
+	if kind != .unknown {
+		return CompositorDetection{
+			kind:         kind
+			env_fallback: true
+			source:       'env:XDG_CURRENT_DESKTOP'
+		}
+	}
+	return CompositorDetection{
+		kind:   .unknown
+		source: 'none'
+	}
+}
+
+fn compositor_kind_from_desktop_hint(lower_desktop string) CompositorKind {
+	for name in ['hyprland', 'scroll', 'miracle', 'mango', 'niri', 'sway', 'labwc'] {
+		if lower_desktop.contains(name) {
+			return compositor_kind_from_name(name)
+		}
+	}
+	return .unknown
+}
+
+// detect_socket_owner performs the primary /proc/net/unix owner probe.
+pub fn detect_socket_owner(env CompositorEnv) CompositorDetection {
+	socket_path := wayland_socket_path(env)
+	content := os.read_file('/proc/net/unix') or { return CompositorDetection{ kind: .unknown, source: 'none' } }
+	inode := parse_proc_net_unix_inode(content, socket_path)
+	if inode.len == 0 {
+		return CompositorDetection{ kind: .unknown, source: 'none' }
+	}
+	needle := 'socket:[${inode}]'
+	entries := os.ls('/proc') or { return CompositorDetection{ kind: .unknown, source: 'none' } }
+	for entry in entries {
+		if !entry.bytes().all(it >= `0` && it <= `9`) || entry.len == 0 {
+			continue
+		}
+		fd_dir := '/proc/${entry}/fd'
+		fds := os.ls(fd_dir) or { continue }
+		for fd in fds {
+			target := os.readlink(os.join_path(fd_dir, fd)) or { continue }
+			if target != needle {
+				continue
+			}
+			comm := (os.read_file('/proc/${entry}/comm') or { '' }).trim_space()
+			kind := compositor_kind_from_comm(comm)
+			if kind == .unknown {
+				continue
+			}
+			return CompositorDetection{
+				kind:   kind
+				socket: socket_path
+				pid:    entry.int()
+				comm:   comm
+				source: 'socket-owner:/proc/net/unix'
+			}
+		}
+	}
+	return CompositorDetection{ kind: .unknown, source: 'none' }
+}
+
+// detect_compositor_detailed runs socket-owner first, then verified env.
+pub fn detect_compositor_detailed() CompositorDetection {
+	env := compositor_env_from_os()
+	owner := detect_socket_owner(env)
+	if owner.kind != .unknown {
+		return owner
+	}
+	mut live_sockets := []string{}
+	for cand in [env.mango_sig, env.niri_socket, env.scrollsock, env.miraclesock, env.i3sock,
+		env.swaysock] {
+		p := cand.trim_space()
+		if p.len > 0 && os.exists(p) {
+			live_sockets << p
+		}
+	}
+	if env.hypr_sig.trim_space().len > 0 && env.xdg_runtime_dir.trim_space().len > 0 {
+		hypr_socket := os.join_path(env.xdg_runtime_dir.trim_space(), 'hypr',
+			env.hypr_sig.trim_space(), '.socket.sock')
+		if os.exists(hypr_socket) {
+			live_sockets << hypr_socket
+		}
+	}
+	mut pid_comms := map[string]string{}
+	pid_key := env.labwc_pid.trim_space()
+	if pid_key.len > 0 {
+		comm := (os.read_file('/proc/${pid_key}/comm') or { '' }).trim_space()
+		if comm.len > 0 {
+			pid_comms[pid_key] = comm
+		}
+	}
+	return detect_from_verified_env(env, live_sockets, pid_comms)
+}
+
+// active_compositor keeps the legacy env-presence contract used by
+// system profile and display persistence callers. Strict socket-owner
+// detection lives in detect_compositor_detailed (compositor detect,
+// doctor --compositors).
 pub fn active_compositor() string {
-	if os.getenv('NIRI_SOCKET').len > 0 {
-		return 'niri'
-	}
-	if os.getenv('HYPRLAND_INSTANCE_SIGNATURE').len > 0 {
-		return 'hyprland'
-	}
-	return 'unknown'
+	return detect_compositor_from_env(os.getenv('HYPRLAND_INSTANCE_SIGNATURE'),
+		os.getenv('NIRI_SOCKET'), os.getenv('XDG_CURRENT_DESKTOP')).str()
 }
 
 // detect_compositor_from_env determines the active Wayland compositor from
@@ -71,10 +375,62 @@ pub fn detect_compositor_from_env(hypr_sig string, niri_sock string, current_des
 	return .unknown
 }
 
-// detect_compositor detects the active compositor from the current process environment.
+// detect_compositor keeps the legacy env-presence contract for existing
+// callers; new surfaces use detect_compositor_detailed.
 pub fn detect_compositor() CompositorKind {
-	return detect_compositor_from_env(os.getenv('HYPRLAND_INSTANCE_SIGNATURE'), os.getenv('NIRI_SOCKET'),
-		os.getenv('XDG_CURRENT_DESKTOP'))
+	return detect_compositor_from_env(os.getenv('HYPRLAND_INSTANCE_SIGNATURE'),
+		os.getenv('NIRI_SOCKET'), os.getenv('XDG_CURRENT_DESKTOP'))
+}
+
+// compositor_capabilities lists honestly implemented horneroctl capabilities.
+// wlr-* protocol clients are not implemented yet and never appear here.
+pub fn compositor_capabilities(kind CompositorKind) []string {
+	return match kind {
+		.hyprland { ['workspaces', 'windows', 'outputs', 'keyboard-layouts', 'screenshot'] }
+		.niri { ['workspaces', 'windows', 'outputs', 'keyboard-layouts', 'screenshot'] }
+		.mango, .sway, .scroll, .miracle, .labwc { ['detection'] }
+		.unknown { []string{} }
+	}
+}
+
+// compositor_ipc_binary names the native IPC client for a backend, if any.
+pub fn compositor_ipc_binary(kind CompositorKind) string {
+	return match kind {
+		.hyprland { 'hyprctl' }
+		.niri { 'niri' }
+		.mango { 'mmsg' }
+		.sway { 'swaymsg' }
+		.scroll { 'scrollmsg' }
+		.miracle { 'miraclemsg' }
+		.labwc { 'labwc' }
+		.unknown { '' }
+	}
+}
+
+// compositor_detect_result renders one verified detection pass.
+// Detection itself always succeeds; an unknown backend is data, not failure.
+pub fn compositor_detect_result() CommandResult {
+	return compositor_detect_result_for(detect_compositor_detailed())
+}
+
+pub fn compositor_detect_result_for(d CompositorDetection) CommandResult {
+	backend := d.backend()
+	msg := 'backend: ${backend} (source: ${d.source})'
+	data := {
+		'backend':               backend
+		'socket':                d.socket
+		'pid':                   d.pid.str()
+		'comm':                  d.comm
+		'env_fallback':          d.env_fallback.str()
+		'source':                d.source
+		'capabilities':          compositor_capabilities(d.kind).join(',')
+		'ipc_binary':            compositor_ipc_binary(d.kind)
+		'wlr_output_management': 'not-implemented'
+		'wlr_output_power':      'not-implemented'
+		'wlr_gamma_control':     'not-implemented'
+		'wlr_screencopy':        'not-implemented'
+	}
+	return ok_result('compositor detect', msg, data)
 }
 
 // parse_hypr_monitors_json parses the JSON output of `hyprctl monitors -j`.
@@ -228,6 +584,9 @@ pub fn compositor_focus_window_argv(kind CompositorKind, id string) ![]string {
 			exe := if bin.len > 0 { bin } else { 'niri' }
 			return [exe, 'msg', 'action', 'focus-window', '--id', clean_id]
 		}
+		.mango, .sway, .scroll, .miracle, .labwc {
+			return error('compositor ${kind} detected; window focus is not implemented yet')
+		}
 		.unknown {
 			return error('unsupported or undetected compositor')
 		}
@@ -265,6 +624,9 @@ pub fn compositor_list_monitors(kind CompositorKind) ![]CompositorMonitor {
 			}
 			return parse_niri_outputs_json(res.output)
 		}
+		.mango, .sway, .scroll, .miracle, .labwc {
+			return error('compositor ${kind} detected; monitor listing is not implemented yet')
+		}
 		.unknown {
 			return error('unsupported or undetected compositor')
 		}
@@ -301,6 +663,9 @@ pub fn compositor_list_windows(kind CompositorKind) ![]CompositorWindow {
 				return error('niri msg --json windows failed: ${res.output.trim_space()}')
 			}
 			return parse_niri_windows_json(res.output)
+		}
+		.mango, .sway, .scroll, .miracle, .labwc {
+			return error('compositor ${kind} detected; window listing is not implemented yet')
 		}
 		.unknown {
 			return error('unsupported or undetected compositor')

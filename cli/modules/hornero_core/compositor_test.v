@@ -80,3 +80,98 @@ fn test_compositor_focus_window_argv() {
 		assert false, 'expected error for empty window id'
 	}
 }
+
+fn test_compositor_kind_names_and_comm() {
+	assert compositor_kind_from_comm('Hyprland') == .hyprland
+	assert compositor_kind_from_comm('niri') == .niri
+	assert compositor_kind_from_comm('mango') == .mango
+	assert compositor_kind_from_comm('sway') == .sway
+	assert compositor_kind_from_comm('scroll') == .scroll
+	assert compositor_kind_from_comm('miracle-wm') == .miracle
+	assert compositor_kind_from_comm('labwc') == .labwc
+	assert compositor_kind_from_comm('gnome-shell') == .unknown
+	assert CompositorKind.mango.str() == 'mango'
+	assert CompositorKind.scroll.str() == 'scroll'
+	assert CompositorKind.miracle.str() == 'miracle'
+	assert CompositorKind.labwc.str() == 'labwc'
+}
+
+fn test_parse_proc_net_unix_inode() {
+	content := 'Num       RefCount Protocol Flags    Type St Inode Path\n 123: 00000002 00000000 00010000 0001 01 4242 /run/user/1000/wayland-0\n 124: 00000002 00000000 00010000 0001 03 9999 /run/user/1000/other\n'
+	assert parse_proc_net_unix_inode(content, '/run/user/1000/wayland-0') == '4242'
+	assert parse_proc_net_unix_inode(content, '/run/user/1000/missing') == ''
+	assert pid_for_socket_inode({
+		100: ['socket:[111]']
+		200: ['socket:[4242]', 'pipe:[7]']
+	}, '4242') == 200
+	assert pid_for_socket_inode({
+		100: ['socket:[111]']
+	}, '4242') == 0
+}
+
+fn test_detect_from_verified_env_priority_and_staleness() {
+	// Live mango wins over live niri (strict priority).
+	both := detect_from_verified_env(CompositorEnv{
+		mango_sig:   '/run/mango.sock'
+		niri_socket: '/run/niri.sock'
+	}, ['/run/mango.sock', '/run/niri.sock'], {})
+	assert both.kind == .mango && both.env_fallback
+	// Stale niri (not live) must not hijack; desktop hint is last resort.
+	stale := detect_from_verified_env(CompositorEnv{
+		niri_socket:     '/run/stale.sock'
+		current_desktop: 'Hyprland'
+	}, [], {})
+	assert stale.kind == .hyprland && stale.source == 'env:XDG_CURRENT_DESKTOP'
+	// Scroll via SWAYSOCK + desktop disambiguation, and via SCROLLSOCK.
+	scroll_sway := detect_from_verified_env(CompositorEnv{
+		swaysock:        '/run/sway.sock'
+		current_desktop: 'scroll'
+	}, ['/run/sway.sock'], {})
+	assert scroll_sway.kind == .scroll
+	scroll_direct := detect_from_verified_env(CompositorEnv{
+		scrollsock: '/run/scroll.sock'
+		swaysock:   '/run/sway.sock'
+	}, ['/run/scroll.sock', '/run/sway.sock'], {})
+	assert scroll_direct.kind == .scroll && scroll_direct.source == 'env:SCROLLSOCK'
+	// Miracle via I3SOCK + desktop, labwc via verified pid, hypr via socket file.
+	miracle := detect_from_verified_env(CompositorEnv{
+		i3sock:          '/run/i3.sock'
+		current_desktop: 'miracle'
+	}, ['/run/i3.sock'], {})
+	assert miracle.kind == .miracle
+	labwc := detect_from_verified_env(CompositorEnv{ labwc_pid: '777' }, [], {
+		'777': 'labwc'
+	})
+	assert labwc.kind == .labwc && labwc.pid == 777
+	labwc_bad := detect_from_verified_env(CompositorEnv{ labwc_pid: '777' }, [], {
+		'777': 'sway'
+	})
+	assert labwc_bad.kind == .unknown
+	hypr := detect_from_verified_env(CompositorEnv{
+		hypr_sig:        'sig1'
+		xdg_runtime_dir: '/run/user/1000'
+	}, ['/run/user/1000/hypr/sig1/.socket.sock'], {})
+	assert hypr.kind == .hyprland
+	no_det := detect_from_verified_env(CompositorEnv{}, [], {})
+	assert no_det.kind == .unknown && no_det.source == 'none'
+}
+
+fn test_compositor_detect_result_honest_wlr() {
+	res := compositor_detect_result_for(CompositorDetection{
+		kind:         .sway
+		socket:       '/run/sway.sock'
+		source:       'env:SWAYSOCK'
+		env_fallback: true
+	})
+	assert res.ok
+	assert res.data['backend'] == 'sway'
+	assert res.data['env_fallback'] == 'true'
+	assert res.data['wlr_output_management'] == 'not-implemented'
+	assert res.data['wlr_screencopy'] == 'not-implemented'
+	assert res.data['capabilities'] == 'detection'
+	assert compositor_capabilities(.hyprland).contains('windows')
+	assert compositor_capabilities(.unknown).len == 0
+	if _ := compositor_focus_window_argv(.sway, '1') {
+		assert false, 'sway focus must stay not-implemented'
+	}
+}

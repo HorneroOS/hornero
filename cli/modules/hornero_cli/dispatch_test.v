@@ -613,3 +613,22 @@ fn test_dispatch_wallpaper_discover_and_download_flags() {
 	assert dispatch(['horneroctl', '--json', 'wallpaper', 'download',
 		'https://w.wallhaven.cc/full/8o/wallhaven-8o29wy.jpg', '--dest', '/tmp/hx-wp-dest', '--dry-run']) == 0
 }
+
+fn test_dispatch_compositor_detect_and_doctor_compositors() {
+	assert command_help('compositor').contains('Examples:')
+	assert command_help('compositor detect').contains('horneroctl compositor detect --json')
+	assert command_help('doctor').contains('--compositors')
+	leaf := parse_compositor_cmd(['detect']) or { panic(err) }
+	assert leaf == 'detect'
+	if _ := parse_compositor_cmd(['rules']) {
+		assert false, 'unknown compositor leaf must fail'
+	}
+	dc := parse_doctor_cmd(['--compositors']) or { panic(err) }
+	assert dc.compositors && !dc.all && !dc.fix
+	if _ := parse_doctor_cmd(['--compositors', '--all']) {
+		assert false, '--compositors with --all must fail'
+	}
+	assert dispatch(['horneroctl', '--json', 'compositor', 'detect']) == 0
+	assert dispatch(['horneroctl', '--quiet', 'compositor', 'bogus']) == 2
+	assert dispatch(['horneroctl', '--json', 'doctor', '--compositors']) in [0, 1]
+}
