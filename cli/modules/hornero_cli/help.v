@@ -13,7 +13,7 @@ Commands:
   doctor        Read-only environment health checks
   compositor    Wayland compositor detection (detect)
   shell         Desktop shell integration (status, ipc, preset, lifecycle, logs)
-  appearance    Hornero Signal appearance (status, sync, doctor, theme, scheme, colors, night-mode, gtk, hyprlock)
+  appearance    Hornero Signal appearance (status, sync, doctor, theme, personality, scheme, colors, night-mode, gtk, hyprlock)
   config        Configuration paths, values, validation, snapshots
   package       System packages (check, updates, status, upgrade, deps)
   update        Unified system update orchestrator (repo, AUR, Flatpak, Btrfs snapshots)
@@ -26,7 +26,7 @@ Commands:
   hardware      Hardware controls (brightness, battery, mic, keyboard, network, bluetooth)
   audio         PipeWire DSP equalizer (eq)
   bluetooth     Bluetooth diagnostics (doctor, status, devices, power, restart)
-  welcome       First-login onboarding state (status, set-show-on-login, mark-seen, open, reset)
+  welcome       First-login onboarding state (status, set-show-on-login, mark-seen, open, reset, preview-tx)
   mode          Experience modes via the running shell (list, get, set, reset, status)
   wallpaper     Wallpaper image and optional discovery (set, current, discover, download)
   capture       Screenshot, recording, clipboard, OCR, color picker (screenshot, record, clipboard, ocr, ocr-langs, color, status)
@@ -34,6 +34,7 @@ Commands:
   store         Verified Application Store (search, list, show, categories, collections, profiles, install, remove, update, policy, manifest, queue, doctor)
   system        Installed edition and active compositor information
   profile       Universal 5-domain workspace profiles & snapshots (list, show, capture, diff, apply, revert, delete, launch-apps, export, import)
+  nest          Data-only desktop composition presets (list, show, export, apply)
   studio        Studio selection state and read-only diagnostics (doctor, selection, routing)
   gaming        Gaming readiness diagnostics (doctor, launch-options)
   recovery      OS recovery readiness diagnostics (doctor)
@@ -599,7 +600,7 @@ Examples:
 '
 		}
 		'appearance' {
-			return 'Usage: horneroctl appearance <status|sync|doctor|set-*|theme|chromatic|scheme|colors|night-mode|gtk|hyprlock|hyprland> [options]
+			return 'Usage: horneroctl appearance <status|sync|doctor|set-*|theme|personality|chromatic|scheme|colors|night-mode|gtk|hyprlock|hyprland> [options]
 
   status              Show the selected theme, mode, wallpaper and GTK (read-only)
   sync [--dry-run]    Migrate retired theme selections once, then rewrite
@@ -620,6 +621,7 @@ Examples:
                       toolkit: qt6ct|qt5ct|kde. Policy: follow (default), force (take
                       over a custom palette), off (never touch) (needs --yes)
   theme ...           Hornero Signal theme packs (list, show, get, apply, set)
+  personality ...     Visual personality layer in shell.json (get, set)
   chromatic ...       Hornero Chromatic: palettes generated from a wallpaper,
                       image or seed colours (status, preview, apply, follow,
                       rollback, off, save, ...)
@@ -655,6 +657,8 @@ Examples:
   horneroctl appearance set-qt qt6ct=off --yes
   horneroctl appearance theme list
   horneroctl appearance theme apply hornero-signal-night --yes
+  horneroctl appearance personality get
+  horneroctl appearance personality set cozy --yes
   horneroctl appearance scheme status
   horneroctl appearance colors status --dry-run
   horneroctl appearance night-mode status
@@ -698,6 +702,23 @@ Examples:
   horneroctl appearance theme apply hornero-signal-day --yes
   horneroctl appearance theme set hornero-signal-night --dry-run
   horneroctl appearance theme set hornero-signal-contrast --yes
+'
+		}
+		'appearance personality' {
+			return 'Usage: horneroctl appearance personality <get|set> [<id>] [--dry-run] [--yes] [--json]
+
+Manage the orthogonal visual personality layer in shell.json
+(`appearance.personality`). Supported IDs: cozy, signal, kawaii, quiet,
+neo, arcade.
+
+  get                 Read the active personality (read-only)
+  set <id>            Write appearance.personality atomically (needs --yes)
+
+Examples:
+  horneroctl appearance personality get
+  horneroctl appearance personality get --json
+  horneroctl appearance personality set signal --dry-run
+  horneroctl appearance personality set kawaii --yes
 '
 		}
 		'appearance scheme' {
@@ -2113,7 +2134,7 @@ Examples:
 "
 		}
 		'welcome' {
-			return 'Usage: horneroctl welcome <status|set-show-on-login|mark-seen|open|reset> [options]
+			return 'Usage: horneroctl welcome <status|set-show-on-login|mark-seen|open|reset|preview-tx> [options]
 
 Hornero-wide first-login onboarding state (docs/PATH_CONTRACT.md).
 The state file is the single source of truth every frontend reads;
@@ -2124,6 +2145,7 @@ the Shell never shells out for it at startup.
   mark-seen [--revision <r>]    Record content revision as seen [--dry-run] [--yes]
   open [page]                   Ask the shell to open Welcome [--dry-run]
   reset                         Restore defaults (show on login) [--dry-run] [--yes]
+  preview-tx ...                Manage welcome-preview-tx.json single-writer state
 
 Mutations need --yes; --dry-run only previews. An explicit opt-out
 always wins, even when content is updated.
@@ -2136,6 +2158,7 @@ Examples:
   horneroctl welcome mark-seen --dry-run
   horneroctl welcome open --dry-run
   horneroctl welcome reset --dry-run
+  horneroctl welcome preview-tx status
 '
 		}
 		'welcome status' {
@@ -2194,6 +2217,89 @@ content updates never flip the flag.
 Examples:
   horneroctl welcome reset --dry-run
   horneroctl welcome reset --yes
+'
+		}
+		'welcome preview-tx' {
+			return 'Usage: horneroctl welcome preview-tx <status|begin|update|commit|revert|clear|write> [options]
+
+Single-writer contract for \$XDG_STATE_HOME/hornero/welcome-preview-tx.json
+(tolerating pre-2.0.0 recovery payloads without personality/experienceMode).
+
+  status                        Read preview-tx state (read-only)
+  begin [--theme T ...]         Begin transaction [--dry-run] [--yes]
+  update [--personality P ...]  Update staged preview fields [--dry-run] [--yes]
+  commit | revert | clear       Finish or clear transaction [--dry-run] [--yes]
+  write <json> | --payload J    Validate and write raw tx JSON [--dry-run] [--yes]
+
+Examples:
+  horneroctl welcome preview-tx status
+  horneroctl welcome preview-tx begin --personality cozy --dry-run
+  horneroctl welcome preview-tx update --personality signal --experience signal --yes
+  horneroctl welcome preview-tx revert --yes
+'
+		}
+		'nest' {
+			return 'Usage: horneroctl nest <list|show|export|apply> [options]
+
+Portable, data-only Hornero Nests (desktop composition presets).
+Validates every field against strict allowlists with zero code
+execution; `apply` creates an atomic snapshot backup first.
+
+  list                          List starter & user Nests (read-only)
+  show <id>                     Inspect one Nest (read-only)
+  export <file>                 Export current look as a Nest [--dry-run] [--yes]
+  apply <id|file>               Apply a Nest atomically [--dry-run] [--yes]
+
+Examples:
+  horneroctl nest list
+  horneroctl nest list --json
+  horneroctl nest show cozy-desktop
+  horneroctl nest export my-nest.json --dry-run
+  horneroctl nest apply cozy-desktop --dry-run
+'
+		}
+		'nest list' {
+			return 'Usage: horneroctl nest list [--json]
+
+List valid Nests across \$XDG_CONFIG_HOME/hornero/nests,
+/usr/share/hornero/nests, and ../config/profiles/nests.
+
+Examples:
+  horneroctl nest list
+  horneroctl nest list --json
+'
+		}
+		'nest show' {
+			return 'Usage: horneroctl nest show <id> [--json]
+
+Validate and display one Nest by id (or file path).
+
+Examples:
+  horneroctl nest show cozy-desktop
+  horneroctl nest show cozy-desktop --json
+'
+		}
+		'nest export' {
+			return 'Usage: horneroctl nest export <file> [--id ID] [--name NAME] [--dry-run] [--yes]
+
+Export the current theme, personality, layout preset, workspace face,
+experience mode, and wallpaper as a portable Nest JSON file.
+
+Examples:
+  horneroctl nest export my-nest.json --dry-run
+  horneroctl nest export my-nest.json --yes
+'
+		}
+		'nest apply' {
+			return 'Usage: horneroctl nest apply <id|file> [--dry-run] [--yes]
+
+Strictly validate a Nest against allowlisted fields/values, create an
+atomic snapshot backup, and apply theme, layoutPreset, personality,
+workspaceFace, and experienceMode.
+
+Examples:
+  horneroctl nest apply cozy-desktop --dry-run
+  horneroctl nest apply cozy-desktop --yes
 '
 		}
 		'store' {
@@ -2597,7 +2703,7 @@ Examples:
 pub fn bash_completion() string {
 	return '# horneroctl bash completion
 _horneroctl_completions() {
-  local cur cmds="version doctor compositor shell appearance config package update backup power lock hypr displays plugin hardware audio bluetooth completion welcome mode wallpaper capture apps store system assistant studio gaming recovery agent github profile playground presenter help"
+  local cur cmds="version doctor compositor shell appearance config package update backup power lock hypr displays plugin hardware audio bluetooth completion welcome mode wallpaper capture apps store system assistant studio gaming recovery agent github profile nest playground presenter help"
   cur="\${COMP_WORDS[COMP_CWORD]}"
   if [ \$COMP_CWORD -eq 1 ]; then
     COMPREPLY=(\$(compgen -W "\$cmds" -- "\$cur"))
@@ -2611,7 +2717,7 @@ pub fn zsh_completion() string {
 	return '#compdef horneroctl
 _horneroctl() {
   local -a cmds
-	cmds=(version doctor compositor shell appearance config package update backup power lock hypr displays plugin hardware audio bluetooth completion welcome mode wallpaper capture apps store system assistant studio gaming recovery agent github profile playground presenter help)
+	cmds=(version doctor compositor shell appearance config package update backup power lock hypr displays plugin hardware audio bluetooth completion welcome mode wallpaper capture apps store system assistant studio gaming recovery agent github profile nest playground presenter help)
   _describe "command" cmds
 }
 _horneroctl
@@ -2649,6 +2755,7 @@ complete -c horneroctl -f -n __fish_use_subcommand -a recovery -d "OS recovery r
 complete -c horneroctl -f -n __fish_use_subcommand -a agent -d "Agent registry"
 complete -c horneroctl -f -n __fish_use_subcommand -a github -d "GitHub activity via gh"
 complete -c horneroctl -f -n __fish_use_subcommand -a profile -d "Workspace profiles and snapshots"
+complete -c horneroctl -f -n __fish_use_subcommand -a nest -d "Data-only desktop composition presets"
 complete -c horneroctl -f -n __fish_use_subcommand -a playground -d "Playground VM diagnostics, profiles, scenarios, and local sessions"
 complete -c horneroctl -f -n __fish_use_subcommand -a presenter -d "Presenter mode and YouTube bundle studio"
 complete -c horneroctl -f -n __fish_use_subcommand -a plugin -d "Plugins"

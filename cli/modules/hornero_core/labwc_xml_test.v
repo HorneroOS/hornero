@@ -31,3 +31,31 @@ fn test_labwc_xml_escapes_attr() {
 	assert added.contains('a&lt;b')
 	assert parse_labwc_binds(added).len == 1
 }
+
+fn test_labwc_xml_remove_skips_comments() {
+	doc := '<openbox_config><keyboard><!-- <keybind key="W-a"><action name="Close"/></keybind> --><keybind key="W-b"><action name="Close"/></keybind><!-- <keybind key="W-c"><action name="Close"/></keybind> --><keybind key="W-d"><action name="Execute"><command>kitty</command></action></keybind></keyboard><windowRules><!-- <windowRule identifier="ignored"/> --><windowRule identifier="first"/><!-- <windowRule identifier="mid"><action name="Close"/></windowRule> --><windowRule identifier="second"/></windowRules></openbox_config>'
+	// Removing index 0 skips the commented-out W-a keybind and removes W-b.
+	r0 := labwc_remove_keybind(doc, 0)
+	assert r0.contains('<!-- <keybind key="W-a"><action name="Close"/></keybind> -->')
+	assert !r0.contains('key="W-b"')
+	assert r0.contains('key="W-d"')
+
+	// Removing index 1 skips both commented-out keybinds and removes W-d.
+	r1 := labwc_remove_keybind(doc, 1)
+	assert r1.contains('<!-- <keybind key="W-c"><action name="Close"/></keybind> -->')
+	assert r1.contains('key="W-b"')
+	assert !r1.contains('key="W-d"')
+
+	// Same for windowRule: index 1 skips both comments and removes "second".
+	w1 := labwc_remove_window_rule(doc, 1)
+	assert w1.contains('<!-- <windowRule identifier="ignored"/> -->')
+	assert w1.contains('<!-- <windowRule identifier="mid"><action name="Close"/></windowRule> -->')
+	assert w1.contains('identifier="first"')
+	assert !w1.contains('identifier="second"')
+
+	// Comment inside an element containing a closing tag must not truncate removal.
+	nested := '<openbox_config><keyboard><keybind key="W-x"><!-- </keybind> --><action name="Close"/></keybind><keybind key="W-y"><action name="Close"/></keybind></keyboard></openbox_config>'
+	rn := labwc_remove_keybind(nested, 0)
+	assert !rn.contains('key="W-x"')
+	assert rn.contains('key="W-y"')
+}

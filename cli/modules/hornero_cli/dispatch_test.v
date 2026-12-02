@@ -477,6 +477,34 @@ fn test_dispatch_welcome_mutations_need_yes() {
 	assert dispatch(['horneroctl', 'welcome', 'reset', '--dry-run']) == 0
 	assert dispatch(['horneroctl', 'welcome', 'open', '--dry-run']) == 0
 	assert dispatch(['horneroctl', 'welcome', 'open', 'BAD PAGE!']) == 1
+	assert dispatch(['horneroctl', '--json', 'welcome', 'preview-tx', 'status']) == 0
+	assert dispatch(['horneroctl', 'welcome', 'preview-tx', '--help']) == 0
+	assert dispatch(['horneroctl', 'welcome', 'preview-tx', 'begin']) == 1
+	assert dispatch(['horneroctl', 'welcome', 'preview-tx', 'begin', '--dry-run']) == 0
+	assert dispatch(['horneroctl', 'welcome', 'preview-tx', 'bogus']) == 2
+	assert dispatch(['horneroctl', 'welcome', 'preview-tx', 'status', '--bogus']) == 2
+}
+
+fn test_dispatch_appearance_personality() {
+	tmp := '/tmp/hx-personality-dispatch-test'
+	os.rmdir_all(tmp) or {}
+	os.mkdir_all('${tmp}/config/hornero') or { assert false }
+	os.setenv('XDG_CONFIG_HOME', '${tmp}/config', true)
+	defer {
+		os.unsetenv('XDG_CONFIG_HOME')
+		os.rmdir_all(tmp) or {}
+	}
+	assert dispatch(['horneroctl', 'appearance', 'personality', '--help']) == 0
+	assert command_help('appearance personality').contains('Examples:')
+	assert command_help('appearance').contains('personality')
+	assert dispatch(['horneroctl', '--json', 'appearance', 'personality', 'get']) == 0
+	assert dispatch(['horneroctl', 'appearance', 'personality']) == 2
+	assert dispatch(['horneroctl', 'appearance', 'personality', 'bogus']) == 2
+	assert dispatch(['horneroctl', 'appearance', 'personality', 'set']) == 2
+	assert dispatch(['horneroctl', 'appearance', 'personality', 'set', 'signal']) == 1
+	assert dispatch(['horneroctl', 'appearance', 'personality', 'set', 'signal', '--dry-run']) == 0
+	assert dispatch(['horneroctl', '--json', 'appearance', 'personality', 'set', 'signal', '--yes']) == 0
+	assert dispatch(['horneroctl', 'appearance', 'personality', 'set', 'invalid', '--yes']) == 1
 }
 
 // Control Center store contract (docs/PLUGIN_LIFECYCLE_JSON.md): a refused

@@ -23,7 +23,7 @@ import os
 const known_commands = ['version', 'doctor', 'compositor', 'shell', 'appearance', 'config', 'package',
 	'update', 'backup', 'power', 'lock', 'hypr', 'displays', 'plugin', 'hardware', 'audio', 'completion',
 	'welcome', 'mode', 'wallpaper', 'capture', 'apps', 'store', 'system', 'assistant', 'studio',
-	'gaming', 'bluetooth', 'recovery', 'agent', 'github', 'profile', 'playground', 'presenter',
+	'gaming', 'bluetooth', 'recovery', 'agent', 'github', 'profile', 'nest', 'playground', 'presenter',
 	'help']
 
 // dispatch is the testable entry point: it returns the process exit code and
@@ -192,6 +192,9 @@ pub fn dispatch(args []string) int {
 		}
 		'profile' {
 			run_profile(rest[1..], mode)
+		}
+		'nest' {
+			run_nest(rest[1..], mode)
 		}
 		'playground' {
 			run_playground(rest[1..], mode)
@@ -1493,7 +1496,7 @@ fn run_shell_preset(args []string, mode hornero_core.RenderMode) int {
 fn run_appearance(args []string, mode hornero_core.RenderMode) int {
 	if args.len > 0
 		&& args[0] in ['theme', 'scheme', 'colors', 'night-mode', 'gtk', 'hyprlock', 'hyprland',
-			'chromatic'] {
+			'chromatic', 'personality'] {
 		if wants_help(args) {
 			print_human(command_help('appearance ' + args[0]))
 			return 0
@@ -1503,6 +1506,9 @@ fn run_appearance(args []string, mode hornero_core.RenderMode) int {
 		}
 		if args[0] == 'theme' {
 			return run_appearance_theme(args[1..], mode)
+		}
+		if args[0] == 'personality' {
+			return run_appearance_personality(args[1..], mode)
 		}
 		if args[0] == 'colors' {
 			return run_appearance_colors(args[1..], mode)
@@ -1619,6 +1625,19 @@ fn run_appearance_theme(args []string, mode hornero_core.RenderMode) int {
 		wallpaper: opts.wallpaper
 		dry_run:   opts.dry_run
 		yes:       opts.yes
+	}), mode)
+}
+
+fn run_appearance_personality(args []string, mode hornero_core.RenderMode) int {
+	opts := parse_appearance_personality(args) or {
+		return render_error(hornero_core.err_usage('appearance.personality.usage', err.msg()),
+			mode)
+	}
+	return render(hornero_core.appearance_personality_report(hornero_core.AppearancePersonalityOptions{
+		action:  opts.leaf
+		id:      opts.id
+		dry_run: opts.dry_run
+		yes:     opts.yes
 	}), mode)
 }
 
@@ -2700,6 +2719,23 @@ fn run_welcome(args []string, mode hornero_core.RenderMode) int {
 		'reset' {
 			return render(hornero_core.welcome_reset_report(opts.dry_run, opts.yes), mode)
 		}
+		'preview-tx' {
+			p := opts.preview_tx
+			return render(hornero_core.welcome_preview_tx_report(hornero_core.WelcomePreviewTxOptions{
+				action:          p.action
+				payload:         p.payload
+				theme_id:        p.theme_id
+				theme_mode:      p.theme_mode
+				wallpaper_path:  p.wallpaper_path
+				layout_preset:   p.layout_preset
+				chromatic:       p.chromatic
+				personality:     p.personality
+				experience_mode: p.experience_mode
+				tx_id:           p.tx_id
+				dry_run:         p.dry_run
+				yes:             p.yes
+			}), mode)
+		}
 		else {
 			return render_error(hornero_core.err_usage('welcome.usage', 'unknown welcome leaf.\nExample: horneroctl welcome status'),
 				mode)
@@ -3144,6 +3180,38 @@ fn run_displays(args []string, mode hornero_core.RenderMode) int {
 					}), mode)
 				}
 			}
+		}
+	}
+}
+
+fn run_nest(args []string, mode hornero_core.RenderMode) int {
+	opts := parse_nest(args) or {
+		return render_error(hornero_core.err_usage('nest.usage', err.msg()), mode)
+	}
+	return match opts.leaf {
+		'list' {
+			render(hornero_core.nest_list_report(), mode)
+		}
+		'show' {
+			render(hornero_core.nest_show_report(opts.target), mode)
+		}
+		'export' {
+			render(hornero_core.nest_export_report(hornero_core.NestExportOptions{
+				file:        opts.target
+				id:          opts.id
+				name:        opts.name
+				author:      opts.author
+				description: opts.description
+				dry_run:     opts.dry_run
+				yes:         opts.yes
+			}), mode)
+		}
+		else {
+			render(hornero_core.nest_apply_report(hornero_core.NestApplyOptions{
+				target:  opts.target
+				dry_run: opts.dry_run
+				yes:     opts.yes
+			}), mode)
 		}
 	}
 }

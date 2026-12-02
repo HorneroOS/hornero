@@ -13,11 +13,11 @@ description: >-
   component mains verified on 2026-12-02 (published hornero-shell
   2.0.0-2 at 7cc247c with byte-exact shell.default.json parity,
   published hornero-config 0.12.0-1 at e36d192, 37 official plugins at
-  92be720, hornero-greeter 1.4.0-1 at b1be904, and horneroctl 0.2.9
-  from this repository at dc879cd). Also pins final pre-2.0.0 main
-  heads for installer, qa, docs, website, and playground. This
-  candidate ships no new ISO or QCOW2: the signed v0.2.0 artifacts
-  remain the current published images.
+  92be720, hornero-greeter 1.4.0-1 at b1be904, and horneroctl 0.2.10
+  from this repository at dd2ce67). Also pins main heads for installer,
+  qa, docs, website (423b2a9), and playground. This candidate ships no
+  new ISO or QCOW2: the signed v0.2.0 artifacts remain the current
+  published images.
 
 components:
   shell:
@@ -55,9 +55,10 @@ components:
     status: local
     notes: >-
       System CLI built from this repository at release time (main
-      dc879cdb9d522bd37f258100fa3d3998022de244, verified by ls-remote
-      on 2026-12-02); tagged horneroctl-v0.2.9 and published on AUR as
-      horneroctl-bin 1:0.2.9-1.
+      dd2ce672187b0d3aeebc916d5d1561da26f5e0d6, verified by ls-remote
+      on 2026-12-02); tagged horneroctl-v0.2.10 (candidate branch adds
+      appearance personality, horneroctl nest, welcome schema
+      v2/preview-tx, and labwc XML comment-skipping).
   greeter:
     repo: https://github.com/HorneroOS/greeter
     ref: main
@@ -96,9 +97,9 @@ components:
   website:
     repo: https://github.com/HorneroOS/website
     ref: main
-    sha: 4f73e58d715de75648246157dd64f9e967236745
+    sha: 423b2a98f6bfa321fe300247efb27a809709b0d4
     status: pinned
-    subject: "feat(website): single-row header, split above-fold hero & workbench polish (#317)"
+    subject: "chore(website): sync upstream pins to hornero-shell 2.0.0 & config 0.12.0 (#318)"
     notes: >-
       Live HorneroOS/website main verified by ls-remote on 2026-12-02.
   playground:

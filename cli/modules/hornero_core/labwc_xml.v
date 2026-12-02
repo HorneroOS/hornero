@@ -44,12 +44,31 @@ pub fn labwc_add_window_rule(text string, matcher string, effect string) string 
 	return xml_insert_before(text, '</windowRules>', snippet, wrapped)
 }
 
+fn xml_find_outside_comments(text string, from int, needle string) ?int {
+	mut pos := from
+	for pos < text.len {
+		n_rel := text[pos..].index(needle) or { return none }
+		if c_rel := text[pos..].index('<!--') {
+			if c_rel < n_rel {
+				c_start := pos + c_rel + 4
+				c_end_rel := text[c_start..].index('-->') or { return none }
+				pos = c_start + c_end_rel + 3
+				continue
+			}
+		}
+		return pos + n_rel
+	}
+	return none
+}
+
 fn xml_remove_nth(text string, open string, close string, index int) string {
+	if index < 0 {
+		return text
+	}
 	mut rest_start := 0
 	mut count := 0
 	for {
-		rel := text[rest_start..].index(open) or { return text }
-		start := rest_start + rel
+		start := xml_find_outside_comments(text, rest_start, open) or { return text }
 		after := start + open.len
 		gt_rel := text[start..].index('>') or { return text }
 		gt := start + gt_rel
@@ -57,8 +76,8 @@ fn xml_remove_nth(text string, open string, close string, index int) string {
 		if gt > start && text[gt - 1] == `/` {
 			end = gt + 1
 		} else {
-			cr := text[after..].index(close) or { return text }
-			end = after + cr + close.len
+			close_pos := xml_find_outside_comments(text, after, close) or { return text }
+			end = close_pos + close.len
 		}
 		if count == index {
 			return text[..start] + text[end..]
