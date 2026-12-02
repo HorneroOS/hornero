@@ -14,9 +14,9 @@ profiles:
   - gaming
 checklist: releases/v0.2.1-checklist.md
 summary: >-
-  Unpublished package candidate post-Living Desktop: hornero-shell
-  1.13.0-2, hornero-config 0.11.0-1, hornero-greeter 1.4.0-1, and
-  horneroctl 0.2.7 in flight. This is a candidate of packages only:
-  no new ISO or QCOW2 was built or published for v0.2.1, and the
-  signed v0.2.0 images remain current.
+  Unpublished pre-2.0.0 package candidate post-Living Desktop:
+  hornero-shell 2.0.0-2, hornero-config 0.12.0-1, 37 official plugins,
+  hornero-greeter 1.4.0-1, and horneroctl-bin 1:0.2.9-1. This is a
+  candidate of packages only: no new ISO or QCOW2 was built or
+  published for v0.2.1, and the signed v0.2.0 images remain current.
 published: false

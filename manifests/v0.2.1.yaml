@@ -1,50 +1,73 @@
 # Hornero OS composition manifest: hornero-0.2.1
 #
-# Post-Living Desktop package candidate (2026-12-01). Unpublished
-# candidate: pins live component mains verified by ls-remote on
-# 2026-12-01. No new ISO or QCOW2 is claimed by this manifest.
+# Pre-2.0.0 package candidate (2026-12-02). Unpublished candidate: pins
+# live component mains verified by ls-remote on 2026-12-02. No new ISO
+# or QCOW2 is claimed by this manifest.
 
 apiVersion: hornero.os/v1
 kind: CompositionManifest
 name: hornero-0.2.1
-date: "2026-12-01"
+date: "2026-12-02"
 description: >-
-  Unpublished post-v0.2.0 package candidate. Pins the live component
-  mains verified on 2026-12-01 (hornero-shell 1.13.0-2,
-  hornero-config 0.11.0-1, hornero-greeter 1.4.0-1, horneroctl
-  0.2.7 in flight from this repository at d09784c). This candidate
-  ships no new ISO or QCOW2: the signed v0.2.0 artifacts remain the
-  current published images.
+  Unpublished post-v0.2.0 pre-2.0.0 package candidate. Pins the live
+  component mains verified on 2026-12-02 (published hornero-shell
+  2.0.0-2 at 7cc247c with byte-exact shell.default.json parity,
+  published hornero-config 0.12.0-1 at e36d192, 37 official plugins at
+  92be720, hornero-greeter 1.4.0-1 at b1be904, and horneroctl 0.2.9
+  from this repository at dc879cd). Also pins final pre-2.0.0 main
+  heads for installer, qa, docs, website, and playground. This
+  candidate ships no new ISO or QCOW2: the signed v0.2.0 artifacts
+  remain the current published images.
 
 components:
   shell:
     repo: https://github.com/HorneroOS/shell
     ref: main
-    sha: e5fb80260d257830517be08e2ab182f24df54897
+    sha: 7cc247c0648b389b4a26d5198ae335622a2fbca9
     status: pinned
-    subject: "feat(workspaces): optional Morph Signal face with spring shape morph (#782)"
+    subject: "fix(shell): silence welcome FileViews, fix utilities Wrapper loop & Hyprland 0.57 focuswindow (#792)"
     notes: >-
-      Live HorneroOS/shell main verified by ls-remote on 2026-12-01;
-      packaged on AUR as hornero-shell 1.13.0-2.
+      Live HorneroOS/shell main verified by ls-remote on 2026-12-02;
+      published on AUR as hornero-shell 2.0.0-2 (byte-exact
+      shell.default.json parity with config@e36d192).
   config:
     repo: https://github.com/HorneroOS/config
     ref: main
-    sha: 60e6b242176709fbd357578ca91316885512a581
+    sha: e36d192151c5ef913dc923c64a9305a96199d7bc
     status: pinned
-    subject: "chore(shell): resync shell.default.json after workspace Morph face (#209)"
+    subject: "feat(config): sync shell.default.json, float Welcome & add sidebar shortcut (#210)"
     notes: >-
-      Live HorneroOS/config main verified by ls-remote on 2026-12-01
-      (includes #208 Signal re-render packaged as hornero-config
-      0.11.0-1 plus the #209 factory-default resync, not yet tagged).
+      Live HorneroOS/config main verified by ls-remote on 2026-12-02;
+      tagged pkg/hornero-config-v0.12.0 and published on AUR as
+      hornero-config 0.12.0-1.
+  plugins:
+    repo: https://github.com/HorneroOS/plugins
+    ref: main
+    sha: 92be72060fc621b1d16eb97ca6e2bad4257dc1ba
+    status: pinned
+    subject: "fix(plugins): harden all official extensions and add gaming essentials (#125)"
+    notes: >-
+      Live HorneroOS/plugins main verified by ls-remote on 2026-12-02
+      (37 official plugins).
   horneroctl:
     repo: https://github.com/HorneroOS/hornero
     path: cli/
     status: local
     notes: >-
       System CLI built from this repository at release time (main
-      d09784ce64936ee6c94d65683b8b06e01ac9e465, verified by ls-remote
-      on 2026-12-01); AUR carries horneroctl 0.2.6 with 0.2.7 in
-      flight (tag horneroctl-v0.2.7).
+      dc879cdb9d522bd37f258100fa3d3998022de244, verified by ls-remote
+      on 2026-12-02); tagged horneroctl-v0.2.9 and published on AUR as
+      horneroctl-bin 1:0.2.9-1.
+  greeter:
+    repo: https://github.com/HorneroOS/greeter
+    ref: main
+    sha: b1be9043db42444d3220f9a6dd92631c6274d90d
+    status: pinned
+    subject: "feat(greeter): prioritize Niri sessions and align greetd UX parity with SDDM (#64)"
+    notes: >-
+      Live HorneroOS/greeter main verified by ls-remote on 2026-12-02;
+      tagged pkg/hornero-greeter-v1.4.0 and published on AUR as
+      hornero-greeter 1.4.0-1.
   installer:
     repo: https://github.com/HorneroOS/installer
     ref: main
@@ -53,7 +76,39 @@ components:
     subject: "feat(installer): fix live Wi-Fi polkit, enable oomd/timers/zram, sync rtkit catalogue (#141)"
     notes: >-
       Live HorneroOS/installer main verified by ls-remote on
-      2026-12-01. No v0.2.1 ISO was built from this pin.
+      2026-12-02. No v0.2.1 ISO was built from this pin.
+  qa:
+    repo: https://github.com/HorneroOS/qa
+    ref: main
+    sha: dcf4fd9c7e105c88684def82da65a06c1c2f521b
+    status: pinned
+    subject: "fix(perf-motion): fix false stalls, add analyze-video and 5 compositor baselines (#118)"
+    notes: >-
+      Live HorneroOS/qa main verified by ls-remote on 2026-12-02.
+  docs:
+    repo: https://github.com/HorneroOS/docs
+    ref: main
+    sha: 59cb7c4d0f9e035845522b0ddf672db676ca381e
+    status: pinned
+    subject: "docs: align extension/layout counts and document Wave 8-9 Living Desktop features (#182)"
+    notes: >-
+      Live HorneroOS/docs main verified by ls-remote on 2026-12-02.
+  website:
+    repo: https://github.com/HorneroOS/website
+    ref: main
+    sha: 4f73e58d715de75648246157dd64f9e967236745
+    status: pinned
+    subject: "feat(website): single-row header, split above-fold hero & workbench polish (#317)"
+    notes: >-
+      Live HorneroOS/website main verified by ls-remote on 2026-12-02.
+  playground:
+    repo: https://github.com/HorneroOS/playground
+    ref: main
+    sha: 0058ef2624273af48ab501072a8a98738ab781fd
+    status: pinned
+    subject: "feat(playground): align factory routes to v0.2.0 and add slot capacity benchmarker (#6)"
+    notes: >-
+      Live HorneroOS/playground main verified by ls-remote on 2026-12-02.
   iso:
     repo: https://github.com/HorneroOS/hornero
     path: releases/
