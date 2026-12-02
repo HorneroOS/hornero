@@ -165,18 +165,23 @@ pub fn render_qt_scheme(t SignalTheme, toolkit string) string {
 		'[ColorScheme]\nactive_colors=${row(active)}\ninactive_colors=${row(active)}\ndisabled_colors=${row(disabled)}\n'
 }
 
-// qt_ini_value reads key from one group of INI text ('' when absent).
+// qt_ini_value reads the effective (last) value of key from one group of INI text ('' when absent).
 fn qt_ini_value(text string, group string, key string) string {
 	mut in_group := false
+	mut found := ''
 	for line in text.split_into_lines() {
 		s := line.trim_space()
 		if s.starts_with('[') {
 			in_group = s == '[${group}]'
-		} else if in_group && s.starts_with('${key}=') {
-			return s.all_after('=').trim_space()
+		} else if in_group {
+			if eq := s.index('=') {
+				if s[..eq].trim_space() == key {
+					found = s[eq + 1..].trim_space()
+				}
+			}
 		}
 	}
-	return ''
+	return found
 }
 
 // qt_set_managed_keys edits only custom_palette and color_scheme_path in
@@ -254,44 +259,80 @@ fn qt_font_value_empty(val string) bool {
 	return trimmed.len == 0 || trimmed in ['""', "''", '@Invalid()', '(empty)']
 }
 
-// qt_ensure_default_fonts ensures [Fonts] has non-empty general and fixed
-// entries so Qt6/libqt6ct never emits QFont::fromString '(empty)' at startup.
+fn qt_quote_ini_font(val string) string {
+	trimmed := val.trim_space()
+	if trimmed.contains(',') && !(trimmed.starts_with('"') && trimmed.ends_with('"')) {
+		return '"${trimmed}"'
+	}
+	return trimmed
+}
+
+fn qt_font_needs_fix(val string) bool {
+	if qt_font_value_empty(val) {
+		return true
+	}
+	trimmed := val.trim_space()
+	// Unquoted comma-separated font descriptions are parsed by QSettings as QStringList,
+	// which QVariant::toString() converts to "" -> QFont::fromString '(empty)'.
+	return trimmed.contains(',') && !(trimmed.starts_with('"') && trimmed.ends_with('"'))
+}
+
+// qt_ensure_default_fonts ensures [Fonts] has non-empty, properly quoted
+// general and fixed entries so Qt6/libqt6ct never emits QFont::fromString '(empty)'.
 fn qt_ensure_default_fonts(text string) string {
 	cur_general := qt_ini_value(text, 'Fonts', 'general')
 	cur_fixed := qt_ini_value(text, 'Fonts', 'fixed')
-	need_general := qt_font_value_empty(cur_general)
-	need_fixed := qt_font_value_empty(cur_fixed)
+	need_general := qt_font_needs_fix(cur_general)
+	need_fixed := qt_font_needs_fix(cur_fixed)
 	if !need_general && !need_fixed {
 		return text
 	}
-	mut out := []string{}
+	want_general := if qt_font_value_empty(cur_general) {
+		qt_quote_ini_font(qt_default_general_font)
+	} else {
+		qt_quote_ini_font(cur_general)
+	}
+	want_fixed := if qt_font_value_empty(cur_fixed) {
+		qt_quote_ini_font(qt_default_fixed_font)
+	} else {
+		qt_quote_ini_font(cur_fixed)
+	}
+	lines := text.split_into_lines()
 	mut in_fonts := false
 	mut has_fonts_group := false
-	mut replaced_general := false
-	mut replaced_fixed := false
-	for line in text.split_into_lines() {
+	mut last_general_idx := -1
+	mut last_fixed_idx := -1
+	for i, line in lines {
 		s := line.trim_space()
-		mut next := line
 		if s.starts_with('[') {
 			in_fonts = s == '[Fonts]'
 			if in_fonts {
 				has_fonts_group = true
 			}
-		} else if in_fonts && need_general && s.starts_with('general=') {
-			next = 'general=${qt_default_general_font}'
-			replaced_general = true
-		} else if in_fonts && need_fixed && s.starts_with('fixed=') {
-			next = 'fixed=${qt_default_fixed_font}'
-			replaced_fixed = true
+		} else if in_fonts {
+			if eq := s.index('=') {
+				k := s[..eq].trim_space()
+				if k == 'general' {
+					last_general_idx = i
+				} else if k == 'fixed' {
+					last_fixed_idx = i
+				}
+			}
 		}
-		out << next
+	}
+	mut out := lines.clone()
+	if need_general && last_general_idx >= 0 {
+		out[last_general_idx] = 'general=${want_general}'
+	}
+	if need_fixed && last_fixed_idx >= 0 {
+		out[last_fixed_idx] = 'fixed=${want_fixed}'
 	}
 	mut missing := []string{}
-	if need_general && !replaced_general {
-		missing << 'general=${qt_default_general_font}'
+	if need_general && last_general_idx < 0 {
+		missing << 'general=${want_general}'
 	}
-	if need_fixed && !replaced_fixed {
-		missing << 'fixed=${qt_default_fixed_font}'
+	if need_fixed && last_fixed_idx < 0 {
+		missing << 'fixed=${want_fixed}'
 	}
 	if missing.len > 0 {
 		if has_fonts_group {
@@ -327,7 +368,7 @@ fn qt_base_conf(toolkit string) string {
 		raw := os.read_file(os.join_path(d, toolkit, '${toolkit}.conf')) or { continue }
 		return qt_ensure_default_fonts(raw)
 	}
-	return '[Appearance]\nstyle=Fusion\nstandard_dialogs=default\n\n[Fonts]\ngeneral=${qt_default_general_font}\nfixed=${qt_default_fixed_font}\n'
+	return '[Appearance]\nstyle=Fusion\nstandard_dialogs=default\n\n[Fonts]\ngeneral="${qt_default_general_font}"\nfixed="${qt_default_fixed_font}"\n'
 }
 
 fn qt_backup(toolkit string, conf string) !string {

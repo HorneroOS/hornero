@@ -83,7 +83,7 @@ fn kdl_raw_string_hashes(text string, pos int) int {
 	return -1
 }
 
-fn kdl_skip_raw_string(text string, pos int, hashes int) int {
+fn kdl_skip_raw_string(text string, pos int, hashes int) (int, bool) {
 	// pos points at 'r'; skip past opening r#*" to matching "#*
 	mut i := pos + 1 + hashes + 1
 	for i < text.len {
@@ -96,12 +96,12 @@ fn kdl_skip_raw_string(text string, pos int, hashes int) int {
 				}
 			}
 			if ok {
-				return i + hashes
+				return i + hashes, true
 			}
 		}
 		i++
 	}
-	return text.len - 1
+	return text.len - 1, false
 }
 
 fn kdl_first_token(header string) string {
@@ -116,6 +116,33 @@ fn kdl_first_token(header string) string {
 
 fn kdl_header_matches(header string, name string) bool {
 	return header == name || header.starts_with('${name} ') || header.starts_with('${name}\t')
+}
+
+fn kdl_advance_past_optional_semicolon(text string, pos int) int {
+	mut j := pos
+	for j < text.len && (text[j] == ` ` || text[j] == `\t`) {
+		j++
+	}
+	if j < text.len && text[j] == `;` {
+		return j + 1
+	}
+	return pos
+}
+
+fn kdl_strip_line_continuation(mut stmt_buf []u8) bool {
+	// Checks if stmt_buf ends with an unescaped backslash continuation (`\`).
+	mut i := stmt_buf.len
+	for i > 0 && (stmt_buf[i - 1] == ` ` || stmt_buf[i - 1] == `\t` || stmt_buf[i - 1] == `\r`) {
+		i--
+	}
+	if i > 0 && stmt_buf[i - 1] == `\\` {
+		stmt_buf = stmt_buf[..i - 1].clone()
+		if stmt_buf.len > 0 && stmt_buf.last() != ` ` {
+			stmt_buf << ` `
+		}
+		return true
+	}
+	return false
 }
 
 fn kdl_strip_comments_respecting_strings(s string) string {
@@ -142,6 +169,12 @@ fn kdl_strip_comments_respecting_strings(s string) string {
 			}
 			if b == `*` && i + 1 < s.len && s[i + 1] == `/` {
 				block_comment_depth--
+				if block_comment_depth == 0 && out.len > 0 {
+					prev := out.last()
+					if prev != ` ` && prev != `\t` && prev != `\n` && prev != `\r` {
+						out << ` `
+					}
+				}
 				i += 2
 				continue
 			}
@@ -167,7 +200,7 @@ fn kdl_strip_comments_respecting_strings(s string) string {
 		}
 		hashes := kdl_raw_string_hashes(s, i)
 		if hashes >= 0 {
-			end_idx := kdl_skip_raw_string(s, i, hashes)
+			end_idx, _ := kdl_skip_raw_string(s, i, hashes)
 			for k := i; k <= end_idx && k < s.len; k++ {
 				out << s[k]
 			}
@@ -196,19 +229,83 @@ fn kdl_strip_comments_respecting_strings(s string) string {
 	return out.bytestr()
 }
 
+fn kdl_split_statements(s string) []string {
+	mut stmts := []string{}
+	mut buf := []u8{}
+	mut i := 0
+	mut depth := 0
+	mut in_string := false
+	for i < s.len {
+		b := s[i]
+		if in_string {
+			buf << b
+			if b == `\\` && i + 1 < s.len {
+				i++
+				buf << s[i]
+				i++
+				continue
+			}
+			if b == `"` {
+				in_string = false
+			}
+			i++
+			continue
+		}
+		hashes := kdl_raw_string_hashes(s, i)
+		if hashes >= 0 {
+			end_idx, _ := kdl_skip_raw_string(s, i, hashes)
+			for k := i; k <= end_idx && k < s.len; k++ {
+				buf << s[k]
+			}
+			i = end_idx + 1
+			continue
+		}
+		if b == `"` {
+			in_string = true
+			buf << b
+			i++
+			continue
+		}
+		if b == `{` {
+			depth++
+			buf << b
+			i++
+			continue
+		}
+		if b == `}` {
+			if depth > 0 {
+				depth--
+			}
+			buf << b
+			i++
+			continue
+		}
+		if depth == 0 && (b == `\n` || b == `;`) {
+			if b == `\n` && kdl_strip_line_continuation(mut buf) {
+				i++
+				continue
+			}
+			part := buf.bytestr().trim_space()
+			if part.len > 0 {
+				stmts << part
+			}
+			buf.clear()
+			i++
+			continue
+		}
+		buf << b
+		i++
+	}
+	tail := buf.bytestr().trim_space()
+	if tail.len > 0 {
+		stmts << tail
+	}
+	return stmts
+}
+
 fn kdl_extract_bind_action(body string) string {
 	cleaned := kdl_strip_comments_respecting_strings(body)
-	mut parts := []string{}
-	for raw in cleaned.split('\n') {
-		mut line := raw.trim_space()
-		if line.ends_with(';') {
-			line = line[..line.len - 1].trim_space()
-		}
-		if line.len > 0 {
-			parts << line
-		}
-	}
-	return parts.join('; ')
+	return kdl_split_statements(cleaned).join('; ')
 }
 
 fn kdl_validate_inline_fragment(s string, allow_balanced_braces bool) ! {
@@ -236,8 +333,8 @@ fn kdl_validate_inline_fragment(s string, allow_balanced_braces bool) ! {
 		}
 		hashes := kdl_raw_string_hashes(s, i)
 		if hashes >= 0 {
-			end_idx := kdl_skip_raw_string(s, i, hashes)
-			if end_idx >= s.len || s[end_idx] != if hashes == 0 { `"` } else { `#` } {
+			end_idx, closed := kdl_skip_raw_string(s, i, hashes)
+			if !closed {
 				return error('unterminated raw string in KDL input')
 			}
 			i = end_idx + 1
@@ -289,6 +386,12 @@ fn kdl_has_unquoted_char(s string, target u8) bool {
 				in_string = false
 			}
 			i++
+			continue
+		}
+		hashes := kdl_raw_string_hashes(s, i)
+		if hashes >= 0 {
+			end_idx, _ := kdl_skip_raw_string(s, i, hashes)
+			i = end_idx + 1
 			continue
 		}
 		if b == `"` {
@@ -367,7 +470,7 @@ fn niri_binds_scan(text string) KdlBindsScan {
 		}
 		hashes := kdl_raw_string_hashes(text, i)
 		if hashes >= 0 {
-			end_idx := kdl_skip_raw_string(text, i, hashes)
+			end_idx, _ := kdl_skip_raw_string(text, i, hashes)
 			if stmt_first_pos < 0 {
 				stmt_first_pos = i
 			}
@@ -402,9 +505,9 @@ fn niri_binds_scan(text string) KdlBindsScan {
 		}
 		if b == `{` {
 			header := stmt_buf.bytestr().trim_space()
-			if depth == 0 && !in_binds && kdl_header_matches(header, 'binds') {
+			if depth == 0 && !in_binds && !header.starts_with('/-') && kdl_header_matches(header, 'binds') {
 				in_binds = true
-			} else if in_binds && depth == 1 {
+			} else if in_binds && depth == 1 && !header.starts_with('/-') {
 				bind_start = if stmt_first_pos >= 0 { stmt_first_pos } else { i }
 				bind_open_brace = i
 				bind_header = header
@@ -422,11 +525,12 @@ fn niri_binds_scan(text string) KdlBindsScan {
 			}
 			if in_binds && depth == 1 && bind_open_brace >= 0 {
 				combo := kdl_first_token(bind_header)
-				if combo.len > 0 {
+				if combo.len > 0 && !combo.starts_with('/-') {
 					body := text[bind_open_brace + 1..i]
+					span_end := kdl_advance_past_optional_semicolon(text, i + 1)
 					spans << KdlBindSpan{
 						start:  bind_start
-						end:    i + 1
+						end:    span_end
 						combo:  combo
 						action: kdl_extract_bind_action(body)
 					}
@@ -445,7 +549,17 @@ fn niri_binds_scan(text string) KdlBindsScan {
 			i++
 			continue
 		}
-		if b == `\n` || b == `;` {
+		if b == `\n` {
+			if depth <= 1 && kdl_strip_line_continuation(mut stmt_buf) {
+				i++
+				continue
+			}
+			stmt_buf.clear()
+			stmt_first_pos = -1
+			i++
+			continue
+		}
+		if b == `;` {
 			stmt_buf.clear()
 			stmt_first_pos = -1
 			i++
@@ -533,7 +647,7 @@ fn niri_window_rule_spans(text string) []KdlRuleSpan {
 		}
 		hashes := kdl_raw_string_hashes(text, i)
 		if hashes >= 0 {
-			end_idx := kdl_skip_raw_string(text, i, hashes)
+			end_idx, _ := kdl_skip_raw_string(text, i, hashes)
 			if stmt_first_pos < 0 {
 				stmt_first_pos = i
 			}
@@ -568,7 +682,7 @@ fn niri_window_rule_spans(text string) []KdlRuleSpan {
 		}
 		if b == `{` {
 			header := stmt_buf.bytestr().trim_space()
-			if depth == 0 && kdl_header_matches(header, 'window-rule') {
+			if depth == 0 && !header.starts_with('/-') && kdl_header_matches(header, 'window-rule') {
 				in_rule = true
 				rule_start = if stmt_first_pos >= 0 { stmt_first_pos } else { i }
 				rule_open_brace = i
@@ -589,26 +703,19 @@ fn niri_window_rule_spans(text string) []KdlRuleSpan {
 				cleaned := kdl_strip_comments_respecting_strings(block)
 				mut matcher := ''
 				mut effects := []string{}
-				for raw in cleaned.split('\n') {
-					line := raw.trim_space()
-					if line.starts_with('match ') {
-						matcher = line[6..].trim_space()
-						if matcher.ends_with(';') {
-							matcher = matcher[..matcher.len - 1].trim_space()
-						}
-					} else if line.len > 0 {
-						mut e := line
-						if e.ends_with(';') {
-							e = e[..e.len - 1].trim_space()
-						}
-						effects << e
+				for stmt in kdl_split_statements(cleaned) {
+					if stmt.starts_with('match ') || stmt.starts_with('match\t') {
+						matcher = stmt[6..].trim_space()
+					} else {
+						effects << stmt
 					}
 				}
-				if matcher.len > 0 {
+				if matcher.len > 0 || effects.len > 0 {
+					span_end := kdl_advance_past_optional_semicolon(text, i + 1)
 					spans << KdlRuleSpan{
 						start:   rule_start
-						end:     i + 1
-						matcher: matcher
+						end:     span_end
+						matcher: if matcher.len > 0 { matcher } else { '(all)' }
 						effect:  effects.join('; ')
 						raw:     block.trim_space()
 					}
@@ -622,7 +729,17 @@ fn niri_window_rule_spans(text string) []KdlRuleSpan {
 			i++
 			continue
 		}
-		if b == `\n` || b == `;` {
+		if b == `\n` {
+			if depth == 0 && kdl_strip_line_continuation(mut stmt_buf) {
+				i++
+				continue
+			}
+			stmt_buf.clear()
+			stmt_first_pos = -1
+			i++
+			continue
+		}
+		if b == `;` {
 			stmt_buf.clear()
 			stmt_first_pos = -1
 			i++

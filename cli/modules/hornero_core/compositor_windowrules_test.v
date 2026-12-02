@@ -117,12 +117,24 @@ fn test_compositor_rules_reject_malformed_inputs() {
 		}
 	}
 
-	// Balanced KDL nested block effect remains valid
+	// Balanced KDL nested block effect and raw-string semicolons remain valid
 	ok_nested := render_rule_for(.niri, 'app-id="firefox"', 'default-column-width { proportion 0.5; }') or {
 		assert false, err.msg()
 		''
 	}
 	assert ok_nested.contains('default-column-width { proportion 0.5; }')
+	ok_raw := render_rule_for(.niri, 'title=r#"a";b"#', 'open-floating true') or {
+		assert false, err.msg()
+		''
+	}
+	assert ok_raw.contains('title=r#"a";b"#')
+
+	// Sway matcher allows trailing spaces after closing bracket
+	ok_sway := render_rule_for(.sway, '[app_id="kitty"]  ', 'floating enable') or {
+		assert false, err.msg()
+		''
+	}
+	assert ok_sway.contains('[app_id="kitty"]')
 
 	// labwc rejects raw XML delimiters in render_rule_for & compositor_rules_result
 	if _ := render_rule_for(.labwc, 'kitty"><evil', 'ToggleFloating') {

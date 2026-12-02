@@ -11,9 +11,11 @@ fn test_parse_niri_binds_fixture() {
 
 fn test_parse_niri_binds_multiline_and_strings_comments() {
 	text := '
-binds {
+binds \\
+{
+    /- Mod+Disabled { close-window; }
     Mod+Space {
-        spawn "horneroctl" "launcher";
+        spawn/* note */"horneroctl" "launcher";
     }
     // Comment with { braces }
     Mod+X hotkey-overlay-title="Open {Braces}" {
@@ -43,15 +45,16 @@ window-rule {
         proportion 0.5
     }
 }
-window-rule {
-    match title="PiP"
-    open-floating true
-}
+window-rule { match title="PiP"; open-floating true; }
+window-rule { open-maximized true; }
 '
 	rules := parse_niri_window_rules(text)
-	assert rules.len == 2
+	assert rules.len == 3
 	assert rules[0].matcher == 'app-id=r#"^org\\.mozilla\\.firefox$"#'
 	assert rules[1].matcher == 'title="PiP"'
+	assert rules[1].effect == 'open-floating true'
+	assert rules[2].matcher == '(all)'
+	assert rules[2].effect == 'open-maximized true'
 }
 
 fn test_parse_niri_window_rules_fixture() {

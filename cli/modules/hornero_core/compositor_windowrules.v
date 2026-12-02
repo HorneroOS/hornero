@@ -94,7 +94,7 @@ fn sway_validate_matcher(matcher string) ! {
 				return error('unquoted ] in Sway matcher')
 			}
 			depth--
-			if depth < 0 || (depth == 0 && i != matcher.len - 1) {
+			if depth < 0 || (depth == 0 && matcher[i + 1..].trim_space().len > 0) {
 				return error('premature closing ] in Sway matcher')
 			}
 		}

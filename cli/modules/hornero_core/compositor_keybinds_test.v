@@ -118,6 +118,7 @@ fn test_keybinds_rejects_malformed_inputs_and_not_found() {
 		['Mod+T { evil; }', 'spawn "kitty"'],
 		['Mod+T', 'close-window; } Mod+Evil { spawn "x"'],
 		['Mod+T', 'spawn "unterminated'],
+		['Mod+T', 'spawn r#"kitty#'],
 	]
 	for pair in bad_inputs {
 		res := compositor_keybinds_result(CompositorKeybindsOptions{ action: 'add', compositor: 'niri', file: path, combo: pair[0], command: pair[1], yes: true })
@@ -132,6 +133,16 @@ fn test_keybinds_rejects_malformed_inputs_and_not_found() {
 		''
 	}
 	assert ok_quoted.contains('echo {ok}')
+
+	// Removing a semicolon-terminated inline bind strips its trailing semicolon cleanly
+	inline_rm := remove_bind_from_text(.niri, 'binds { Mod+A { close-window; }; Mod+B { quit; }; }',
+		[], 0) or {
+		assert false, err.msg()
+		''
+	}
+	assert !inline_rm.contains('binds { ;')
+	assert parse_niri_binds(inline_rm).len == 1
+	assert parse_niri_binds(inline_rm)[0].combo == 'Mod+B'
 
 	// remove_bind_from_text returns error when target is missing
 	if _ := remove_bind_from_text(.niri, 'binds {\n}\n', [], 0) {
