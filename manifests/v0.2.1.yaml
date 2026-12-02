@@ -10,42 +10,39 @@ name: hornero-0.2.1
 date: "2026-12-02"
 description: >-
   Unpublished post-v0.2.0 pre-2.0.0 package candidate. Pins the live
-  component mains verified on 2026-12-02 (published hornero-shell
-  2.0.0-2 at 7cc247c with byte-exact shell.default.json parity,
-  published hornero-config 0.12.0-1 at e36d192, 37 official plugins at
-  92be720, hornero-greeter 1.4.0-1 at b1be904, and horneroctl 0.2.10
-  from this repository at dd2ce67). Also pins main heads for installer,
-  qa, docs, website (423b2a9), and playground. This candidate ships no
-  new ISO or QCOW2: the signed v0.2.0 artifacts remain the current
-  published images.
+  component mains verified on 2026-12-02 (hornero-shell at 5a981fb,
+  hornero-config at ddaf91a, official plugins at 18b4d1d, hornero-greeter
+  1.5.0-1 / greetd 0.4.0-1 at 6d389e8, and horneroctl 0.2.10 on main
+  awaiting 0.2.11 release upon merge). Also pins main heads for
+  installer (bb04f0e), qa (c63a246), docs (733a097), website (54d99f9),
+  and playground (a2610a4). This candidate ships no new ISO or QCOW2: the
+  signed v0.2.0 artifacts remain the current published images.
 
 components:
   shell:
     repo: https://github.com/HorneroOS/shell
     ref: main
-    sha: 7cc247c0648b389b4a26d5198ae335622a2fbca9
+    sha: 5a981fb6246fca7b29700f899451db5ef2b805ab
     status: pinned
-    subject: "fix(shell): silence welcome FileViews, fix utilities Wrapper loop & Hyprland 0.57 focuswindow (#792)"
+    subject: "feat(shell): add visual personalities, Control Center disclosure & Welcome builder (#793)"
     notes: >-
       Live HorneroOS/shell main verified by ls-remote on 2026-12-02;
-      published on AUR as hornero-shell 2.0.0-2 (byte-exact
-      shell.default.json parity with config@e36d192).
+      pending pkg/hornero-shell-v2.1.0 tag and AUR hornero-shell 2.1.0-2.
   config:
     repo: https://github.com/HorneroOS/config
     ref: main
-    sha: e36d192151c5ef913dc923c64a9305a96199d7bc
+    sha: ddaf91a65da51a95f28c165886c780008da3d5c2
     status: pinned
-    subject: "feat(config): sync shell.default.json, float Welcome & add sidebar shortcut (#210)"
+    subject: "feat(config): add starter nests, sync shell.default.json, and refine compositors (#211)"
     notes: >-
       Live HorneroOS/config main verified by ls-remote on 2026-12-02;
-      tagged pkg/hornero-config-v0.12.0 and published on AUR as
-      hornero-config 0.12.0-1.
+      pending pkg/hornero-config-v0.13.0 tag and AUR hornero-config 0.13.0-1.
   plugins:
     repo: https://github.com/HorneroOS/plugins
     ref: main
-    sha: 92be72060fc621b1d16eb97ca6e2bad4257dc1ba
+    sha: 18b4d1d43c235b6e4aec8603f005067889bfb13c
     status: pinned
-    subject: "fix(plugins): harden all official extensions and add gaming essentials (#125)"
+    subject: "feat(plugins): adapt official plugins to visual personalities, motion tokens, and network scope (#126)"
     notes: >-
       Live HorneroOS/plugins main verified by ls-remote on 2026-12-02
       (37 official plugins).
@@ -54,60 +51,60 @@ components:
     path: cli/
     status: local
     notes: >-
-      System CLI built from this repository at release time (main
-      dd2ce672187b0d3aeebc916d5d1561da26f5e0d6, verified by ls-remote
-      on 2026-12-02); tagged horneroctl-v0.2.10 (candidate branch adds
-      appearance personality, horneroctl nest, welcome schema
-      v2/preview-tx, and labwc XML comment-skipping).
+      System CLI built from this repository at release time (currently
+      horneroctl-v0.2.10 on main at dd2ce672187b0d3aeebc916d5d1561da26f5e0d6,
+      about to be released as 0.2.11 once PR #533 merges with visual
+      personalities, horneroctl nest, welcome schema v2/preview-tx,
+      Chromatic leaf-symlink jailing, and labwc XML comment-skipping).
   greeter:
     repo: https://github.com/HorneroOS/greeter
     ref: main
-    sha: b1be9043db42444d3220f9a6dd92631c6274d90d
+    sha: 6d389e8757610d556803b9972ff00945cf50b826
     status: pinned
-    subject: "feat(greeter): prioritize Niri sessions and align greetd UX parity with SDDM (#64)"
+    subject: "feat(greeter): add visual personalities support for SDDM and greetd (#65)"
     notes: >-
       Live HorneroOS/greeter main verified by ls-remote on 2026-12-02;
-      tagged pkg/hornero-greeter-v1.4.0 and published on AUR as
-      hornero-greeter 1.4.0-1.
+      tagged pkg/hornero-greeter-v1.5.0 (AUR 1.5.0-1) and
+      pkg/hornero-greeter-greetd-v0.4.0 (AUR 0.4.0-1).
   installer:
     repo: https://github.com/HorneroOS/installer
     ref: main
-    sha: 5a742181c0c21b367cedd4b3306d2cde3598e29b
+    sha: bb04f0ee2511ea3e6ee2743564399742616de8fa
     status: pinned
-    subject: "feat(installer): fix live Wi-Fi polkit, enable oomd/timers/zram, sync rtkit catalogue (#141)"
+    subject: "chore(installer): sync installer lock and Calamares compositions with v0.2.1 pins (#142)"
     notes: >-
       Live HorneroOS/installer main verified by ls-remote on
       2026-12-02. No v0.2.1 ISO was built from this pin.
   qa:
     repo: https://github.com/HorneroOS/qa
     ref: main
-    sha: dcf4fd9c7e105c88684def82da65a06c1c2f521b
+    sha: c63a246780471a0a54b5fc94719dc9f2187e7a0e
     status: pinned
-    subject: "fix(perf-motion): fix false stalls, add analyze-video and 5 compositor baselines (#118)"
+    subject: "feat(qa): add showcase capture pipeline & compositor baseline validation (#119)"
     notes: >-
       Live HorneroOS/qa main verified by ls-remote on 2026-12-02.
   docs:
     repo: https://github.com/HorneroOS/docs
     ref: main
-    sha: 59cb7c4d0f9e035845522b0ddf672db676ca381e
+    sha: 733a097a60094f9c339bbf1e4b82ea64f29d8e86
     status: pinned
-    subject: "docs: align extension/layout counts and document Wave 8-9 Living Desktop features (#182)"
+    subject: "docs(desktop): document visual personalities, hornero nests, and compositor support (#183)"
     notes: >-
       Live HorneroOS/docs main verified by ls-remote on 2026-12-02.
   website:
     repo: https://github.com/HorneroOS/website
     ref: main
-    sha: 423b2a98f6bfa321fe300247efb27a809709b0d4
+    sha: 54d99f90dd038d14d3e36f8acf1c64cd08545f33
     status: pinned
-    subject: "chore(website): sync upstream pins to hornero-shell 2.0.0 & config 0.12.0 (#318)"
+    subject: "feat(website): add nests gallery, shell 2.0.0 showcase captures, and narrative polish (#319)"
     notes: >-
       Live HorneroOS/website main verified by ls-remote on 2026-12-02.
   playground:
     repo: https://github.com/HorneroOS/playground
     ref: main
-    sha: 0058ef2624273af48ab501072a8a98738ab781fd
+    sha: a2610a4192ab573242b390f22e10c0d5794e3014
     status: pinned
-    subject: "feat(playground): align factory routes to v0.2.0 and add slot capacity benchmarker (#6)"
+    subject: "feat(playground): add nests profile catalog and align display/image profiles (#7)"
     notes: >-
       Live HorneroOS/playground main verified by ls-remote on 2026-12-02.
   iso:
