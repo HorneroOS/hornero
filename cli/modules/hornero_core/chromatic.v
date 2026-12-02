@@ -486,12 +486,13 @@ fn generate_validated(r ChromaticRequest, no_cache bool) !Generated {
 
 // --- planned outputs ------------------------------------------------------------------
 
-// PlannedWrite is one file to write (or remove) in a transaction.
+// PlannedWrite is one file (or symlink) to write (or remove) in a transaction.
 struct PlannedWrite {
-	path     string
-	content  string
-	remove   bool
-	optional bool
+	path        string
+	content     string
+	link_target string
+	remove      bool
+	optional    bool
 }
 
 // upsert_planned_write merges a write by path so templates override built-in
@@ -500,10 +501,11 @@ fn upsert_planned_write(mut plan []PlannedWrite, w PlannedWrite) {
 	for i, existing in plan {
 		if existing.path == w.path {
 			plan[i] = PlannedWrite{
-				path:     w.path
-				content:  w.content
-				remove:   w.remove
-				optional: existing.optional && w.optional
+				path:        w.path
+				content:     w.content
+				link_target: w.link_target
+				remove:      w.remove
+				optional:    existing.optional && w.optional
 			}
 			return
 		}

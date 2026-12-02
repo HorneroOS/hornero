@@ -137,8 +137,17 @@ fn json_or_null(raw string, present bool) json2.Any {
 // appearance keys) and prunes the ring. Returns the snapshot number.
 fn write_snapshot(paths []string, reason string) !int {
 	mut files := map[string]json2.Any{}
+	mut links := map[string]json2.Any{}
 	mut outputs := map[string]json2.Any{}
 	for path in paths {
+		if os.is_link(path) {
+			if target := os.readlink(path) {
+				files[path] = json2.Any(json2.Null{})
+				links[path] = jstr(target)
+				outputs[path] = jstr('symlink:' + target)
+				continue
+			}
+		}
 		if os.is_file(path) {
 			raw := os.read_file(path) or { '' }
 			files[path] = jstr(raw)
@@ -164,7 +173,7 @@ fn write_snapshot(paths []string, reason string) !int {
 	}
 	nums := snapshot_numbers()
 	number := if nums.len > 0 { nums.last() + 1 } else { 1 }
-	doc := {
+	mut doc := {
 		'schemaVersion':   jint(1)
 		'createdAt':       jstr(chromatic_now_iso())
 		'reason':          jstr(reason)
@@ -173,6 +182,9 @@ fn write_snapshot(paths []string, reason string) !int {
 		'shellAppearance': json2.Any(shell_appearance)
 		'outputs':         json2.Any(outputs)
 		'files':           json2.Any(files)
+	}
+	if links.len > 0 {
+		doc['links'] = json2.Any(links)
 	}
 	write_atomic_synced(os.join_path(chromatic_history_dir(), snapshot_name(number)),
 		json2.encode(doc, escape_unicode: true) + '\n') or {
@@ -199,8 +211,10 @@ fn prune_history() {
 
 // --- commit -----------------------------------------------------------------------
 
-fn restore_previous(path string, prev string, existed bool) {
-	if existed {
+fn restore_previous(path string, prev string, existed bool, link_target string) {
+	if link_target.len > 0 {
+		write_symlink_atomic(path, link_target) or {}
+	} else if existed {
 		write_atomic_synced(path, prev) or {}
 	} else {
 		os.rm(path) or {}
@@ -220,10 +234,17 @@ fn commit_locked(plan []PlannedWrite, patch ShellPatch, reason string, mut warni
 	shell_prev := os.read_file(shell_path) or { '' }
 	mut prev := map[string]string{}
 	mut existed := map[string]bool{}
+	mut prev_links := map[string]string{}
 	mut paths := []string{}
 	for w in plan {
 		if w.path !in paths {
 			paths << w.path
+		}
+		if os.is_link(w.path) {
+			if target := os.readlink(w.path) {
+				prev_links[w.path] = target
+				continue
+			}
 		}
 		if os.is_file(w.path) {
 			prev[w.path] = os.read_file(w.path) or { '' }
@@ -255,16 +276,31 @@ fn commit_locked(plan []PlannedWrite, patch ShellPatch, reason string, mut warni
 			return error(cfail('chromatic.write-failed', 'cannot create ${os.dir(w.path)}: ${err.msg()}'))
 		}
 		tmp := temp_path_for(w.path, idx)
-		write_file_synced(tmp, w.content) or {
+		if w.link_target.len > 0 {
 			os.rm(tmp) or {}
-			if w.optional {
-				warnings << 'optional output skipped (${w.path}): ${err.msg()}'
-				skipped[idx] = true
-				continue
+			os.symlink(w.link_target, tmp) or {
+				os.rm(tmp) or {}
+				if w.optional {
+					warnings << 'optional output skipped (${w.path}): ${err.msg()}'
+					skipped[idx] = true
+					continue
+				}
+				cleanup(temps)
+				os.rm(os.join_path(chromatic_history_dir(), snapshot_name(number))) or {}
+				return error(cfail('chromatic.write-failed', err.msg()))
 			}
-			cleanup(temps)
-			os.rm(os.join_path(chromatic_history_dir(), snapshot_name(number))) or {}
-			return error(cfail('chromatic.write-failed', err.msg()))
+		} else {
+			write_file_synced(tmp, w.content) or {
+				os.rm(tmp) or {}
+				if w.optional {
+					warnings << 'optional output skipped (${w.path}): ${err.msg()}'
+					skipped[idx] = true
+					continue
+				}
+				cleanup(temps)
+				os.rm(os.join_path(chromatic_history_dir(), snapshot_name(number))) or {}
+				return error(cfail('chromatic.write-failed', err.msg()))
+			}
 		}
 		staged[idx] = tmp
 		temps << tmp
@@ -340,10 +376,10 @@ fn commit_locked(plan []PlannedWrite, patch ShellPatch, reason string, mut warni
 	}
 	if failure.len > 0 {
 		for path in done.reverse() {
-			restore_previous(path, prev[path] or { '' }, existed[path] or { false })
+			restore_previous(path, prev[path] or { '' }, existed[path] or { false }, prev_links[path] or { '' })
 		}
 		if shell_done {
-			restore_previous(shell_path, shell_prev, shell_existed)
+			restore_previous(shell_path, shell_prev, shell_existed, '')
 		}
 		cleanup(temps)
 		os.rm(os.join_path(chromatic_history_dir(), snapshot_name(number))) or {}
@@ -365,7 +401,7 @@ fn chromatic_marked_outputs() []string {
 	mut out := []string{}
 	for m in list_template_manifests().manifests {
 		path := jail_output(m.output) or { continue }
-		if os.is_file(path) && chromatic_marker_in(path) {
+		if !os.is_link(path) && os.is_file(path) && chromatic_marker_in(path) {
 			out << path
 		}
 	}

@@ -126,6 +126,20 @@ fn write_atomic_synced(path string, content string) ! {
 	}
 }
 
+// write_symlink_atomic atomically replaces path with a symlink pointing to
+// target through a same-directory temp symlink plus rename.
+fn write_symlink_atomic(path string, target string) ! {
+	os.mkdir_all(os.dir(path)) or { return error('cannot create ${os.dir(path)}: ${err.msg()}') }
+	cleanup_stale_chromatic_temps(path)
+	tmp := os.join_path(os.dir(path), '.${os.file_name(path)}.chromatic.${os.getpid()}.tmp')
+	os.rm(tmp) or {}
+	os.symlink(target, tmp) or { return error('cannot symlink ${tmp}: ${err.msg()}') }
+	replace_file_atomic(tmp, path) or {
+		os.rm(tmp) or {}
+		return err
+	}
+}
+
 // AppearanceLock is the exclusive flock on the appearance lock file.
 pub struct AppearanceLock {
 mut:

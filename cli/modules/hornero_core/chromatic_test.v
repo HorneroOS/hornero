@@ -941,3 +941,122 @@ fn test_real_helper_apply_follow_rollback() {
 	})
 	assert saved.ok, saved.message
 }
+
+fn test_leaf_symlink_outputs_apply_without_dereference_and_restore_on_rollback() {
+	root := cx_setup()
+	defer { cx_teardown() }
+	// Simulate HorneroOS system theme symlinks outside $XDG_CONFIG_HOME:
+	// ~/.config/gtk-4.0/gtk.css -> <outside>/usr/share/themes/Hornero-Signal/gtk-4.0/gtk.css
+	// ~/.config/gtk-3.0/gtk.css -> <outside>/usr/share/themes/Hornero-Signal/gtk-3.0/gtk.css
+	sys_gtk4 := os.join_path(root, 'usr-share', 'themes', 'Hornero-Signal', 'gtk-4.0', 'gtk.css')
+	sys_gtk3 := os.join_path(root, 'usr-share', 'themes', 'Hornero-Signal', 'gtk-3.0', 'gtk.css')
+	os.mkdir_all(os.dir(sys_gtk4)) or { panic(err) }
+	os.mkdir_all(os.dir(sys_gtk3)) or { panic(err) }
+	sys_gtk4_orig := '/* Hornero-Signal GTK4 system css */\n'
+	sys_gtk3_orig := '/* Hornero-Signal GTK3 system css */\n'
+	os.write_file(sys_gtk4, sys_gtk4_orig) or { panic(err) }
+	os.write_file(sys_gtk3, sys_gtk3_orig) or { panic(err) }
+
+	gtk4_dir := os.join_path(root, 'config', 'gtk-4.0')
+	gtk3_dir := os.join_path(root, 'config', 'gtk-3.0')
+	os.mkdir_all(gtk4_dir) or { panic(err) }
+	os.mkdir_all(gtk3_dir) or { panic(err) }
+	gtk4_css := os.join_path(gtk4_dir, 'gtk.css')
+	gtk3_css := os.join_path(gtk3_dir, 'gtk.css')
+	os.symlink(sys_gtk4, gtk4_css) or { panic(err) }
+	os.symlink(sys_gtk3, gtk3_css) or { panic(err) }
+
+	// Apply Chromatic: must succeed, replace the leaf symlinks atomically, and
+	// never modify the target files outside XDG.
+	r := chromatic_apply(cx_opts('balanced'), cx_backends())
+	assert r.ok, r.message
+	assert os.is_file(gtk4_css) && !os.is_link(gtk4_css)
+	assert os.is_file(gtk3_css) && !os.is_link(gtk3_css)
+	assert (os.read_file(gtk4_css) or { '' }).contains(chromatic_marker)
+	assert (os.read_file(sys_gtk4) or { '' }) == sys_gtk4_orig
+	assert (os.read_file(sys_gtk3) or { '' }) == sys_gtk3_orig
+
+	// Snapshot 0001 must record the original symlink targets in `links`.
+	snap1 := parse_json_object(os.read_file(os.join_path(chromatic_history_dir(), '0001.json')) or {
+		panic(err)
+	}) or { panic(err) }
+	links1 := jmap(snap1, 'links')
+	assert jget(links1, gtk4_css) == sys_gtk4
+	assert jget(links1, gtk3_css) == sys_gtk3
+
+	// Rollback must restore the exact leaf symlinks without failing jail_expanded(..., true).
+	back := chromatic_rollback(ChromaticOptions{
+		verb: 'rollback'
+		yes:  true
+	}, cx_backends())
+	assert back.ok, back.message
+	assert os.is_link(gtk4_css), 'gtk4.css symlink not restored'
+	assert os.is_link(gtk3_css), 'gtk3.css symlink not restored'
+	assert (os.readlink(gtk4_css) or { '' }) == sys_gtk4
+	assert (os.readlink(gtk3_css) or { '' }) == sys_gtk3
+	assert (os.read_file(sys_gtk4) or { '' }) == sys_gtk4_orig
+	assert (os.read_file(sys_gtk3) or { '' }) == sys_gtk3_orig
+
+	// Mid-apply core failure when leaf symlinks exist must also restore the symlinks.
+	os.setenv('HORNERO_CHROMATIC_FAIL_RENAME', '1', true)
+	fail_r := chromatic_apply(cx_opts('vibrant'), cx_backends())
+	os.unsetenv('HORNERO_CHROMATIC_FAIL_RENAME')
+	assert !fail_r.ok
+	assert os.is_link(gtk4_css) && (os.readlink(gtk4_css) or { '' }) == sys_gtk4
+	assert (os.read_file(sys_gtk4) or { '' }) == sys_gtk4_orig
+
+	// Turning Chromatic off when user symlinks are present must not fail or delete them.
+	off_r := chromatic_off(ChromaticOptions{
+		verb: 'off'
+		yes:  true
+	}, cx_backends())
+	assert off_r.ok, off_r.message
+	assert os.is_link(gtk4_css) && (os.readlink(gtk4_css) or { '' }) == sys_gtk4
+	assert os.is_link(gtk3_css) && (os.readlink(gtk3_css) or { '' }) == sys_gtk3
+
+	// Apply again, turn off, and roll back 2 steps: symlinks are restored again.
+	assert chromatic_apply(cx_opts('balanced'), cx_backends()).ok
+	assert chromatic_off(ChromaticOptions{
+		verb: 'off'
+		yes:  true
+	}, cx_backends()).ok
+	assert !os.is_file(gtk4_css) && !os.is_link(gtk4_css)
+	back_to_links := chromatic_rollback(ChromaticOptions{
+		verb:  'rollback'
+		steps: 2
+		yes:   true
+	}, cx_backends())
+	assert back_to_links.ok, back_to_links.message
+	assert os.is_link(gtk4_css) && (os.readlink(gtk4_css) or { '' }) == sys_gtk4
+	assert os.is_link(gtk3_css) && (os.readlink(gtk3_css) or { '' }) == sys_gtk3
+
+	// Tampered `links` path outside XDG in a snapshot must be rejected by rollback.
+	entries, _ := read_history()
+	latest_path := os.join_path(chromatic_history_dir(), '${entries[0].number:04}.json')
+	mut doc := parse_json_object(os.read_file(latest_path) or { panic(err) }) or { panic(err) }
+	mut bad_links := jmap(doc, 'links').clone()
+	bad_links['/etc/hornero-evil-link'] = jstr('/tmp/evil')
+	doc['links'] = json2.Any(bad_links)
+	os.write_file(latest_path, json2.encode(doc)) or { panic(err) }
+	evil := chromatic_rollback(ChromaticOptions{
+		verb: 'rollback'
+		yes:  true
+	}, cx_backends())
+	assert evil.code == 'chromatic.state-corrupt'
+	assert !os.is_link('/etc/hornero-evil-link') && !os.exists('/etc/hornero-evil-link')
+}
+
+fn test_parent_directory_symlink_escape_blocks_chromatic_apply() {
+	root := cx_setup()
+	defer { cx_teardown() }
+	outside_dir := os.join_path(root, 'outside-gtk4')
+	os.mkdir_all(outside_dir) or { panic(err) }
+	os.symlink(outside_dir, os.join_path(root, 'config', 'gtk-4.0')) or { panic(err) }
+	before := cx_tree()
+	r := chromatic_apply(cx_opts('balanced'), cx_backends())
+	assert !r.ok
+	assert r.code == 'chromatic.template-invalid'
+	assert r.message.contains('outside'), r.message
+	assert !os.exists(os.join_path(outside_dir, 'gtk.css'))
+	assert cx_tree() == before
+}

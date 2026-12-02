@@ -232,8 +232,14 @@ pub fn chromatic_rollback(o ChromaticOptions, deps ChromaticBackends) ChromaticR
 	}
 	entry := entries[o.steps - 1]
 	files := jmap(entry.doc, 'files')
+	links := jmap(entry.doc, 'links')
 	scheme_path := signal_scheme_file()
 	mut keys := files.keys()
+	for k in links.keys() {
+		if k !in keys {
+			keys << k
+		}
+	}
 	keys.sort()
 	mut plan := []PlannedWrite{}
 	mut ordered := []string{}
@@ -251,18 +257,27 @@ pub fn chromatic_rollback(o ChromaticOptions, deps ChromaticBackends) ChromaticR
 		jail_expanded(path, path, true) or {
 			return chromatic_fail('chromatic.state-corrupt', 'snapshot ${entry.number:04} names a path outside the XDG directories: ${err.msg()}')
 		}
-		content := files[path] or { json2.Any(json2.Null{}) }
-		if content is json2.Null {
+		link_v := links[path] or { json2.Any(json2.Null{}) }
+		if link_v !is json2.Null && link_v.str().len > 0 {
 			plan << PlannedWrite{
-				path:     path
-				remove:   true
-				optional: path !in core_paths
+				path:        path
+				link_target: link_v.str()
+				optional:    path !in core_paths
 			}
 		} else {
-			plan << PlannedWrite{
-				path:     path
-				content:  content.str()
-				optional: path !in core_paths
+			content := files[path] or { json2.Any(json2.Null{}) }
+			if content is json2.Null {
+				plan << PlannedWrite{
+					path:     path
+					remove:   true
+					optional: path !in core_paths
+				}
+			} else {
+				plan << PlannedWrite{
+					path:     path
+					content:  content.str()
+					optional: path !in core_paths
+				}
 			}
 		}
 	}

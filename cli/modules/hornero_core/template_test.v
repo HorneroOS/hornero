@@ -197,11 +197,55 @@ fn test_output_jail() {
 	outside := os.join_path(root, 'outside')
 	os.mkdir_all(outside) or { panic(err) }
 	os.symlink(outside, os.join_path(root, 'config', 'link')) or { panic(err) }
-	jail_output(r'${XDG_CONFIG_HOME}/link/out.conf') or {
-		assert err.msg().contains('outside')
-		return
+	for escaped in [r'${XDG_CONFIG_HOME}/link/out.conf', r'${XDG_CONFIG_HOME}/link/sub/out.conf',
+		r'${XDG_CONFIG_HOME}/link'] {
+		if _ := jail_output(escaped) {
+			assert false, 'symlink escape accepted: ${escaped}'
+		}
 	}
-	assert false, 'symlink escape accepted'
+	// Dangling parent directory symlink must also be rejected.
+	os.symlink(os.join_path(root, 'nonexistent-outside'), os.join_path(root, 'config',
+		'dangling-dir')) or { panic(err) }
+	if _ := jail_output(r'${XDG_CONFIG_HOME}/dangling-dir/out.conf') {
+		assert false, 'dangling parent symlink accepted'
+	}
+	// Direct jail_expanded traversal / malformed paths are rejected.
+	for bad_exp in [os.join_path(root, 'config') + '/../outside/x',
+		os.join_path(root, 'config') + '/./x', os.join_path(root, 'config') + '/'] {
+		if _ := jail_expanded(bad_exp, bad_exp, true) {
+			assert false, 'jail_expanded accepted ${bad_exp}'
+		}
+	}
+	// Leaf file symlinks (e.g. ~/.config/gtk-4.0/gtk.css -> /usr/share/themes/...)
+	// whose jailed real parent directory is inside XDG must be allowed.
+	gtk4_dir := os.join_path(root, 'config', 'gtk-4.0')
+	os.mkdir_all(gtk4_dir) or { panic(err) }
+	outside_theme := os.join_path(outside, 'themes', 'Hornero-Signal', 'gtk-4.0')
+	os.mkdir_all(outside_theme) or { panic(err) }
+	outside_css := os.join_path(outside_theme, 'gtk.css')
+	os.write_file(outside_css, '/* system theme */\n') or { panic(err) }
+	gtk4_css := os.join_path(gtk4_dir, 'gtk.css')
+	os.symlink(outside_css, gtk4_css) or { panic(err) }
+	jailed_gtk4 := jail_output(r'${XDG_CONFIG_HOME}/gtk-4.0/gtk.css') or { panic(err) }
+	assert jailed_gtk4 == gtk4_css
+	jailed_gtk4_state := jail_expanded(gtk4_css, gtk4_css, true) or { panic(err) }
+	assert jailed_gtk4_state == gtk4_css
+	// Broken leaf symlink in a jailed real parent is also allowed.
+	broken_leaf := os.join_path(gtk4_dir, 'broken.css')
+	os.symlink('/nonexistent/Hornero-Signal/gtk.css', broken_leaf) or { panic(err) }
+	assert (jail_output(r'${XDG_CONFIG_HOME}/gtk-4.0/broken.css') or { panic(err) }) == broken_leaf
+}
+
+fn test_requires_rejects_symlinked_directory_escape() {
+	root := tpl_setup()
+	defer { tpl_teardown() }
+	os.setenv('HORNERO_CHROMATIC_TEMPLATES_DIR', tpl_testdata('templates'), true)
+	listing := list_template_manifests()
+	foot := listing.manifests.filter(it.name == 'foot')[0]
+	outside := os.join_path(root, 'outside-foot')
+	os.mkdir_all(outside) or { panic(err) }
+	os.symlink(outside, os.join_path(root, 'config', 'foot')) or { panic(err) }
+	assert !template_applicable(foot)
 }
 
 fn test_manifest_discovery_user_wins_and_requires() {
