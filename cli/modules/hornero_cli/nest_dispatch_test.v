@@ -11,7 +11,8 @@ fn nest_dispatch_setup() string {
 	}
 	os.mkdir_all('${root}/config/hornero/nests') or { assert false }
 	os.mkdir_all('${root}/data/hornero/snapshots') or { assert false }
-	os.mkdir_all('${root}/data/themes/Orchis-Dark') or { assert false }
+	os.mkdir_all('${root}/data/themes/Hornero-Signal/gtk-3.0') or { assert false }
+	os.mkdir_all('${root}/data/themes/Orchis-Dark/gtk-3.0') or { assert false }
 	os.mkdir_all('${root}/state/hornero') or { assert false }
 	os.mkdir_all('${root}/cache/hornero') or { assert false }
 	os.mkdir_all('${root}/presets') or { assert false }
