@@ -47,8 +47,42 @@ fn keybinds_mutation_supported(kind CompositorKind) bool {
 	return kind in [.niri, .sway, .scroll, .mango, .labwc]
 }
 
+fn validate_bind_inputs(kind CompositorKind, combo string, command string) ! {
+	if combo.trim_space().len == 0 || command.trim_space().len == 0 {
+		return error('combo and command must not be empty')
+	}
+	if has_unsafe_control_chars(combo) || has_unsafe_control_chars(command) {
+		return error('control characters (newlines or NUL) are not allowed in keybind inputs')
+	}
+	match kind {
+		.niri {
+			kdl_validate_inline_fragment(combo, false) or {
+				return error('invalid Niri keybind combo: ${err.msg()}')
+			}
+			if kdl_has_unquoted_char(combo, `;`) {
+				return error('semicolons are not allowed in Niri keybind combo')
+			}
+			kdl_validate_inline_fragment(command, false) or {
+				return error('invalid Niri keybind command: ${err.msg()}')
+			}
+		}
+		.mango {
+			if combo.contains(',') {
+				return error('commas are not allowed in Mango keybind combo')
+			}
+		}
+		.labwc {
+			if combo.contains('<') || combo.contains('>') || combo.contains('"') {
+				return error('unsafe XML delimiter in labwc keybind combo')
+			}
+		}
+		else {}
+	}
+}
+
 // render_bind_for is a public compositor-format helper.
-pub fn render_bind_for(kind CompositorKind, combo string, command string) string {
+pub fn render_bind_for(kind CompositorKind, combo string, command string) !string {
+	validate_bind_inputs(kind, combo, command)!
 	return match kind {
 		.niri {
 			mut cmd := command.trim_space()
@@ -57,7 +91,9 @@ pub fn render_bind_for(kind CompositorKind, combo string, command string) string
 			}
 			'    ${combo} { ${cmd}; }\n'
 		}
-		.sway, .scroll { 'bindsym ${combo} ${command}\n' }
+		.sway, .scroll {
+			'bindsym ${combo} ${command}\n'
+		}
 		.mango {
 			if idx := combo.last_index('+') {
 				'bind=${combo[..idx]},${combo[idx + 1..]},${command}\n'
@@ -65,36 +101,30 @@ pub fn render_bind_for(kind CompositorKind, combo string, command string) string
 				'bind=NONE,${combo},${command}\n'
 			}
 		}
-		else { '' }
+		else {
+			''
+		}
 	}
 }
 
-fn add_bind_to_text(kind CompositorKind, text string, combo string, command string) string {
+fn add_bind_to_text(kind CompositorKind, text string, combo string, command string) !string {
+	validate_bind_inputs(kind, combo, command)!
 	if kind == .labwc {
 		return labwc_add_keybind(text, combo, command)
 	}
-	rendered := render_bind_for(kind, combo, command)
+	rendered := render_bind_for(kind, combo, command)!
 	if kind == .niri {
 		// Insert before the closing brace of the binds block when present.
-		mut lines := text.split('\n')
-		mut in_binds := false
-		mut depth := 0
-		for i, raw in lines {
-			line := raw.trim_space()
-			if !in_binds {
-				if line.starts_with('binds ') || line == 'binds {' || line.starts_with('binds {') {
-					in_binds = true
-					depth = 1
-				}
-				continue
+		scan := niri_binds_scan(text)
+		if scan.close_brace >= 0 {
+			mut line_start := scan.close_brace
+			for line_start > 0 && text[line_start - 1] != `\n` {
+				line_start--
 			}
-			if line == '}' {
-				depth--
-				if depth <= 0 {
-					lines.insert(i, rendered.trim_space())
-					return lines.join('\n')
-				}
+			if text[line_start..scan.close_brace].trim_space().len == 0 {
+				return text[..line_start] + rendered + text[line_start..]
 			}
+			return text[..scan.close_brace] + '\n' + rendered + text[scan.close_brace..]
 		}
 		mut out := text
 		if out.len > 0 && !out.ends_with('\n') {
@@ -109,38 +139,35 @@ fn add_bind_to_text(kind CompositorKind, text string, combo string, command stri
 	return out + rendered
 }
 
-fn remove_bind_from_text(kind CompositorKind, text string, binds []FormatKeybindEntry, idx int) string {
+fn remove_bind_from_text(kind CompositorKind, text string, binds []FormatKeybindEntry, idx int) !string {
+	if idx < 0 {
+		return error('keybind index ${idx} out of range')
+	}
 	if kind == .labwc {
-		return labwc_remove_keybind(text, idx)
+		updated := labwc_remove_keybind(text, idx)
+		if updated == text {
+			return error('keybind index ${idx} not found in labwc config')
+		}
+		return updated
+	}
+	if kind == .niri {
+		scan := niri_binds_scan(text)
+		if idx >= scan.spans.len {
+			return error('keybind index ${idx} not found in niri binds')
+		}
+		span := scan.spans[idx]
+		return remove_kdl_block_at(text, span.start, span.end)
 	}
 	mut kept := []string{}
 	mut count := 0
 	mut dropped := false
-	mut in_binds := false
-	mut depth := 0
 	for raw in text.split('\n') {
 		line := raw.trim_space()
-		mut is_bind := false
-		if kind == .niri {
-			if !in_binds {
-				if line.starts_with('binds ') || line == 'binds {' || line.starts_with('binds {') {
-					in_binds = true
-					depth = 1
-				}
-			} else if line == '}' {
-				depth--
-				if depth <= 0 {
-					in_binds = false
-				}
-			} else if line.len > 0 && !line.starts_with('//') && line.contains('{') {
-				is_bind = true
-			}
-		} else if kind == .mango {
-			clean := strip_comment(line)
-			is_bind = clean.starts_with('bind=') || clean.starts_with('axisbind=')
+		clean := strip_comment(line)
+		is_bind := if kind == .mango {
+			clean.starts_with('bind=') || clean.starts_with('axisbind=')
 		} else {
-			clean := strip_comment(line)
-			is_bind = clean.starts_with('bindsym ') || clean.starts_with('bindcode ')
+			clean.starts_with('bindsym ') || clean.starts_with('bindcode ')
 		}
 		if is_bind {
 			if count == idx && !dropped {
@@ -153,6 +180,9 @@ fn remove_bind_from_text(kind CompositorKind, text string, binds []FormatKeybind
 		kept << raw
 	}
 	_ = binds
+	if !dropped {
+		return error('keybind index ${idx} not found in ${kind.str()} config')
+	}
 	return kept.join('\n')
 }
 
@@ -209,12 +239,16 @@ pub fn compositor_keybinds_result(opts CompositorKeybindsOptions) CommandResult 
 	binds := parse_binds_for(kind, text)
 	mut new_text := ''
 	if opts.action == 'add' {
-		new_text = add_bind_to_text(kind, text, opts.combo, opts.command)
+		new_text = add_bind_to_text(kind, text, opts.combo, opts.command) or {
+			return fail_result('compositor keybinds', err.msg())
+		}
 	} else {
 		if opts.index >= binds.len {
 			return fail_result('compositor keybinds', 'index ${opts.index} out of range (${binds.len} keybinds in ${path}).')
 		}
-		new_text = remove_bind_from_text(kind, text, binds, opts.index)
+		new_text = remove_bind_from_text(kind, text, binds, opts.index) or {
+			return fail_result('compositor keybinds', err.msg())
+		}
 	}
 	if opts.dry_run {
 		return ok_result('compositor keybinds', 'Would write ${path} (${opts.action}):\n${new_text}', {

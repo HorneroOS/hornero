@@ -30,6 +30,8 @@ pub const qt_toolkits = ['qt6ct', 'qt5ct']
 pub const qt_consumer_names = ['qt6ct', 'qt5ct', 'kde']
 pub const qt_scheme_name = 'hornero-signal.conf'
 const qt_marker = '; hornero-managed: custom_palette, color_scheme_path (horneroctl appearance set-qt <toolkit>=off to opt out)'
+const qt_default_general_font = 'IBM Plex Sans,11,-1,5,400,0,0,0,0,0,0,0,0,0,0,1'
+const qt_default_fixed_font = 'IBM Plex Mono,11,-1,5,400,0,0,0,0,0,0,0,0,0,0,1'
 
 // Retired / packaged scheme names that identify a stale pre-Signal Hornero
 // config, safe to migrate (with a backup).
@@ -163,18 +165,23 @@ pub fn render_qt_scheme(t SignalTheme, toolkit string) string {
 		'[ColorScheme]\nactive_colors=${row(active)}\ninactive_colors=${row(active)}\ndisabled_colors=${row(disabled)}\n'
 }
 
-// qt_ini_value reads key from one group of INI text ('' when absent).
+// qt_ini_value reads the effective (last) value of key from one group of INI text ('' when absent).
 fn qt_ini_value(text string, group string, key string) string {
 	mut in_group := false
+	mut found := ''
 	for line in text.split_into_lines() {
 		s := line.trim_space()
 		if s.starts_with('[') {
 			in_group = s == '[${group}]'
-		} else if in_group && s.starts_with('${key}=') {
-			return s.all_after('=').trim_space()
+		} else if in_group {
+			if eq := s.index('=') {
+				if s[..eq].trim_space() == key {
+					found = s[eq + 1..].trim_space()
+				}
+			}
 		}
 	}
-	return ''
+	return found
 }
 
 // qt_set_managed_keys edits only custom_palette and color_scheme_path in
@@ -247,16 +254,121 @@ fn qt_conf_class(text string, our_scheme string) string {
 	return 'user-palette'
 }
 
+fn qt_font_value_empty(val string) bool {
+	trimmed := val.trim_space()
+	return trimmed.len == 0 || trimmed in ['""', "''", '@Invalid()', '(empty)']
+}
+
+fn qt_quote_ini_font(val string) string {
+	trimmed := val.trim_space()
+	if trimmed.contains(',') && !(trimmed.starts_with('"') && trimmed.ends_with('"')) {
+		return '"${trimmed}"'
+	}
+	return trimmed
+}
+
+fn qt_font_needs_fix(val string) bool {
+	if qt_font_value_empty(val) {
+		return true
+	}
+	trimmed := val.trim_space()
+	// Unquoted comma-separated font descriptions are parsed by QSettings as QStringList,
+	// which QVariant::toString() converts to "" -> QFont::fromString '(empty)'.
+	return trimmed.contains(',') && !(trimmed.starts_with('"') && trimmed.ends_with('"'))
+}
+
+// qt_ensure_default_fonts ensures [Fonts] has non-empty, properly quoted
+// general and fixed entries so Qt6/libqt6ct never emits QFont::fromString '(empty)'.
+fn qt_ensure_default_fonts(text string) string {
+	cur_general := qt_ini_value(text, 'Fonts', 'general')
+	cur_fixed := qt_ini_value(text, 'Fonts', 'fixed')
+	need_general := qt_font_needs_fix(cur_general)
+	need_fixed := qt_font_needs_fix(cur_fixed)
+	if !need_general && !need_fixed {
+		return text
+	}
+	want_general := if qt_font_value_empty(cur_general) {
+		qt_quote_ini_font(qt_default_general_font)
+	} else {
+		qt_quote_ini_font(cur_general)
+	}
+	want_fixed := if qt_font_value_empty(cur_fixed) {
+		qt_quote_ini_font(qt_default_fixed_font)
+	} else {
+		qt_quote_ini_font(cur_fixed)
+	}
+	lines := text.split_into_lines()
+	mut in_fonts := false
+	mut has_fonts_group := false
+	mut last_general_idx := -1
+	mut last_fixed_idx := -1
+	for i, line in lines {
+		s := line.trim_space()
+		if s.starts_with('[') {
+			in_fonts = s == '[Fonts]'
+			if in_fonts {
+				has_fonts_group = true
+			}
+		} else if in_fonts {
+			if eq := s.index('=') {
+				k := s[..eq].trim_space()
+				if k == 'general' {
+					last_general_idx = i
+				} else if k == 'fixed' {
+					last_fixed_idx = i
+				}
+			}
+		}
+	}
+	mut out := lines.clone()
+	if need_general && last_general_idx >= 0 {
+		out[last_general_idx] = 'general=${want_general}'
+	}
+	if need_fixed && last_fixed_idx >= 0 {
+		out[last_fixed_idx] = 'fixed=${want_fixed}'
+	}
+	mut missing := []string{}
+	if need_general && last_general_idx < 0 {
+		missing << 'general=${want_general}'
+	}
+	if need_fixed && last_fixed_idx < 0 {
+		missing << 'fixed=${want_fixed}'
+	}
+	if missing.len > 0 {
+		if has_fonts_group {
+			mut idx := -1
+			for i, item in out {
+				if item.trim_space() == '[Fonts]' {
+					idx = i
+					break
+				}
+			}
+			if idx >= 0 {
+				for i, entry in missing {
+					out.insert(idx + 1 + i, entry)
+				}
+			}
+		} else {
+			if out.len > 0 && out.last().trim_space().len > 0 {
+				out << ''
+			}
+			out << '[Fonts]'
+			out << missing
+		}
+	}
+	return out.join('\n') + '\n'
+}
+
 // qt_base_conf is the starting point for a fresh install: the packaged
-// factory file when present, else a minimal Fusion config.
+// factory file when present, else a minimal Fusion config with Signal fonts.
 fn qt_base_conf(toolkit string) string {
 	raw_dirs := os.getenv('XDG_CONFIG_DIRS')
 	dirs := if raw_dirs.len > 0 { raw_dirs.split(':').filter(it.len > 0) } else { ['/etc/xdg'] }
 	for d in dirs {
 		raw := os.read_file(os.join_path(d, toolkit, '${toolkit}.conf')) or { continue }
-		return raw
+		return qt_ensure_default_fonts(raw)
 	}
-	return '[Appearance]\nstyle=Fusion\nstandard_dialogs=default\n'
+	return '[Appearance]\nstyle=Fusion\nstandard_dialogs=default\n\n[Fonts]\ngeneral="${qt_default_general_font}"\nfixed="${qt_default_fixed_font}"\n'
 }
 
 fn qt_backup(toolkit string, conf string) !string {
@@ -299,7 +411,7 @@ pub fn qt_sync_toolkit(toolkit string, theme SignalTheme, dry_run bool) QtSyncRe
 		}
 	}
 	base := if has_conf { existing } else { qt_base_conf(toolkit) }
-	next_conf := qt_set_managed_keys(base, scheme_path)
+	next_conf := qt_ensure_default_fonts(qt_set_managed_keys(base, scheme_path))
 	scheme_changed := (os.read_file(scheme_path) or { '' }) != rendered
 	conf_changed := next_conf != existing
 	if !scheme_changed && !conf_changed {

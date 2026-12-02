@@ -29,44 +29,779 @@ fn strip_comment(line string) string {
 	return line
 }
 
+struct KdlBindSpan {
+	start  int
+	end    int
+	combo  string
+	action string
+}
+
+struct KdlBindsScan {
+	spans       []KdlBindSpan
+	close_brace int = -1
+}
+
+struct KdlRuleSpan {
+	start   int
+	end     int
+	matcher string
+	effect  string
+	raw     string
+}
+
+fn has_unsafe_control_chars(s string) bool {
+	for b in s.bytes() {
+		if b == 0 || b == `\n` || b == `\r` || (b < 0x20 && b != `\t`) || b == 0x7f {
+			return true
+		}
+	}
+	return false
+}
+
+fn kdl_raw_string_hashes(text string, pos int) int {
+	// Matches KDL raw string prefix: r"..." or r#"..."# (not preceded by ident char).
+	if text[pos] != `r` {
+		return -1
+	}
+	if pos > 0 {
+		prev := text[pos - 1]
+		is_ident := (prev >= `a` && prev <= `z`) || (prev >= `A` && prev <= `Z`)
+			|| (prev >= `0` && prev <= `9`) || prev == `_` || prev == `-`
+		if is_ident {
+			return -1
+		}
+	}
+	mut j := pos + 1
+	mut hashes := 0
+	for j < text.len && text[j] == `#` {
+		hashes++
+		j++
+	}
+	if j < text.len && text[j] == `"` {
+		return hashes
+	}
+	return -1
+}
+
+fn kdl_skip_raw_string(text string, pos int, hashes int) (int, bool) {
+	// pos points at 'r'; skip past opening r#*" to matching "#*
+	mut i := pos + 1 + hashes + 1
+	for i < text.len {
+		if text[i] == `"` {
+			mut ok := true
+			for h in 0 .. hashes {
+				if i + 1 + h >= text.len || text[i + 1 + h] != `#` {
+					ok = false
+					break
+				}
+			}
+			if ok {
+				return i + hashes, true
+			}
+		}
+		i++
+	}
+	return text.len - 1, false
+}
+
+fn kdl_first_token(header string) string {
+	trimmed := header.trim_space()
+	for i, b in trimmed.bytes() {
+		if b == ` ` || b == `\t` {
+			return trimmed[..i]
+		}
+	}
+	return trimmed
+}
+
+fn kdl_header_matches(header string, name string) bool {
+	return header == name || header.starts_with('${name} ') || header.starts_with('${name}\t')
+}
+
+fn kdl_advance_past_optional_semicolon(text string, pos int) int {
+	mut j := pos
+	for j < text.len && (text[j] == ` ` || text[j] == `\t`) {
+		j++
+	}
+	if j < text.len && text[j] == `;` {
+		return j + 1
+	}
+	return pos
+}
+
+fn kdl_strip_line_continuation(mut stmt_buf []u8) bool {
+	// Checks if stmt_buf ends with an unescaped backslash continuation (`\`).
+	mut i := stmt_buf.len
+	for i > 0 && (stmt_buf[i - 1] == ` ` || stmt_buf[i - 1] == `\t` || stmt_buf[i - 1] == `\r`) {
+		i--
+	}
+	if i > 0 && stmt_buf[i - 1] == `\\` {
+		stmt_buf = stmt_buf[..i - 1].clone()
+		if stmt_buf.len > 0 && stmt_buf.last() != ` ` {
+			stmt_buf << ` `
+		}
+		return true
+	}
+	return false
+}
+
+fn kdl_strip_comments_respecting_strings(s string) string {
+	mut out := []u8{cap: s.len}
+	mut i := 0
+	mut in_string := false
+	mut in_line_comment := false
+	mut block_comment_depth := 0
+	for i < s.len {
+		b := s[i]
+		if in_line_comment {
+			if b == `\n` {
+				in_line_comment = false
+				out << `\n`
+			}
+			i++
+			continue
+		}
+		if block_comment_depth > 0 {
+			if b == `/` && i + 1 < s.len && s[i + 1] == `*` {
+				block_comment_depth++
+				i += 2
+				continue
+			}
+			if b == `*` && i + 1 < s.len && s[i + 1] == `/` {
+				block_comment_depth--
+				if block_comment_depth == 0 && out.len > 0 {
+					prev := out.last()
+					if prev != ` ` && prev != `\t` && prev != `\n` && prev != `\r` {
+						out << ` `
+					}
+				}
+				i += 2
+				continue
+			}
+			if b == `\n` {
+				out << `\n`
+			}
+			i++
+			continue
+		}
+		if in_string {
+			out << b
+			if b == `\\` && i + 1 < s.len {
+				i++
+				out << s[i]
+				i++
+				continue
+			}
+			if b == `"` {
+				in_string = false
+			}
+			i++
+			continue
+		}
+		hashes := kdl_raw_string_hashes(s, i)
+		if hashes >= 0 {
+			end_idx, _ := kdl_skip_raw_string(s, i, hashes)
+			for k := i; k <= end_idx && k < s.len; k++ {
+				out << s[k]
+			}
+			i = end_idx + 1
+			continue
+		}
+		if b == `"` {
+			in_string = true
+			out << b
+			i++
+			continue
+		}
+		if b == `/` && i + 1 < s.len && s[i + 1] == `/` {
+			in_line_comment = true
+			i += 2
+			continue
+		}
+		if b == `/` && i + 1 < s.len && s[i + 1] == `*` {
+			block_comment_depth = 1
+			i += 2
+			continue
+		}
+		out << b
+		i++
+	}
+	return out.bytestr()
+}
+
+fn kdl_split_statements(s string) []string {
+	mut stmts := []string{}
+	mut buf := []u8{}
+	mut i := 0
+	mut depth := 0
+	mut in_string := false
+	for i < s.len {
+		b := s[i]
+		if in_string {
+			buf << b
+			if b == `\\` && i + 1 < s.len {
+				i++
+				buf << s[i]
+				i++
+				continue
+			}
+			if b == `"` {
+				in_string = false
+			}
+			i++
+			continue
+		}
+		hashes := kdl_raw_string_hashes(s, i)
+		if hashes >= 0 {
+			end_idx, _ := kdl_skip_raw_string(s, i, hashes)
+			for k := i; k <= end_idx && k < s.len; k++ {
+				buf << s[k]
+			}
+			i = end_idx + 1
+			continue
+		}
+		if b == `"` {
+			in_string = true
+			buf << b
+			i++
+			continue
+		}
+		if b == `{` {
+			depth++
+			buf << b
+			i++
+			continue
+		}
+		if b == `}` {
+			if depth > 0 {
+				depth--
+			}
+			buf << b
+			i++
+			continue
+		}
+		if depth == 0 && (b == `\n` || b == `;`) {
+			if b == `\n` && kdl_strip_line_continuation(mut buf) {
+				i++
+				continue
+			}
+			part := buf.bytestr().trim_space()
+			if part.len > 0 {
+				stmts << part
+			}
+			buf.clear()
+			i++
+			continue
+		}
+		buf << b
+		i++
+	}
+	tail := buf.bytestr().trim_space()
+	if tail.len > 0 {
+		stmts << tail
+	}
+	return stmts
+}
+
+fn kdl_extract_bind_action(body string) string {
+	cleaned := kdl_strip_comments_respecting_strings(body)
+	return kdl_split_statements(cleaned).join('; ')
+}
+
+fn kdl_validate_inline_fragment(s string, allow_balanced_braces bool) ! {
+	if has_unsafe_control_chars(s) {
+		return error('control characters are not allowed in compositor config input')
+	}
+	mut i := 0
+	mut in_string := false
+	mut depth := 0
+	for i < s.len {
+		b := s[i]
+		if in_string {
+			if b == `\\` {
+				if i + 1 >= s.len {
+					return error('unterminated escape sequence in KDL input')
+				}
+				i += 2
+				continue
+			}
+			if b == `"` {
+				in_string = false
+			}
+			i++
+			continue
+		}
+		hashes := kdl_raw_string_hashes(s, i)
+		if hashes >= 0 {
+			end_idx, closed := kdl_skip_raw_string(s, i, hashes)
+			if !closed {
+				return error('unterminated raw string in KDL input')
+			}
+			i = end_idx + 1
+			continue
+		}
+		if b == `"` {
+			in_string = true
+			i++
+			continue
+		}
+		if b == `/` && i + 1 < s.len && (s[i + 1] == `/` || s[i + 1] == `*`) {
+			return error('comments are not allowed in inline KDL input')
+		}
+		if b == `{` {
+			if !allow_balanced_braces {
+				return error('braces are not allowed in KDL input')
+			}
+			depth++
+		} else if b == `}` {
+			if !allow_balanced_braces {
+				return error('braces are not allowed in KDL input')
+			}
+			depth--
+			if depth < 0 {
+				return error('unbalanced closing brace in KDL input')
+			}
+		}
+		i++
+	}
+	if in_string {
+		return error('unterminated quoted string in KDL input')
+	}
+	if depth != 0 {
+		return error('unbalanced braces in KDL input')
+	}
+}
+
+fn kdl_has_unquoted_char(s string, target u8) bool {
+	mut i := 0
+	mut in_string := false
+	for i < s.len {
+		b := s[i]
+		if in_string {
+			if b == `\\` && i + 1 < s.len {
+				i += 2
+				continue
+			}
+			if b == `"` {
+				in_string = false
+			}
+			i++
+			continue
+		}
+		hashes := kdl_raw_string_hashes(s, i)
+		if hashes >= 0 {
+			end_idx, _ := kdl_skip_raw_string(s, i, hashes)
+			i = end_idx + 1
+			continue
+		}
+		if b == `"` {
+			in_string = true
+			i++
+			continue
+		}
+		if b == target {
+			return true
+		}
+		i++
+	}
+	return false
+}
+
+fn niri_binds_scan(text string) KdlBindsScan {
+	mut spans := []KdlBindSpan{}
+	mut close_brace := -1
+	mut i := 0
+	mut depth := 0
+	mut in_binds := false
+	mut in_string := false
+	mut in_line_comment := false
+	mut block_comment_depth := 0
+	mut stmt_buf := []u8{}
+	mut stmt_first_pos := -1
+	mut bind_start := -1
+	mut bind_open_brace := -1
+	mut bind_header := ''
+
+	for i < text.len {
+		b := text[i]
+		if in_line_comment {
+			if b == `\n` {
+				in_line_comment = false
+				stmt_buf.clear()
+				stmt_first_pos = -1
+			}
+			i++
+			continue
+		}
+		if block_comment_depth > 0 {
+			if b == `/` && i + 1 < text.len && text[i + 1] == `*` {
+				block_comment_depth++
+				i += 2
+				continue
+			}
+			if b == `*` && i + 1 < text.len && text[i + 1] == `/` {
+				block_comment_depth--
+				if block_comment_depth == 0 && stmt_buf.len > 0 {
+					stmt_buf << ` `
+				}
+				i += 2
+				continue
+			}
+			i++
+			continue
+		}
+		if in_string {
+			if depth <= 1 {
+				stmt_buf << b
+			}
+			if b == `\\` && i + 1 < text.len {
+				i++
+				if depth <= 1 {
+					stmt_buf << text[i]
+				}
+				i++
+				continue
+			}
+			if b == `"` {
+				in_string = false
+			}
+			i++
+			continue
+		}
+		hashes := kdl_raw_string_hashes(text, i)
+		if hashes >= 0 {
+			end_idx, _ := kdl_skip_raw_string(text, i, hashes)
+			if stmt_first_pos < 0 {
+				stmt_first_pos = i
+			}
+			if depth <= 1 {
+				for k := i; k <= end_idx && k < text.len; k++ {
+					stmt_buf << text[k]
+				}
+			}
+			i = end_idx + 1
+			continue
+		}
+		if b == `"` {
+			in_string = true
+			if stmt_first_pos < 0 {
+				stmt_first_pos = i
+			}
+			if depth <= 1 {
+				stmt_buf << b
+			}
+			i++
+			continue
+		}
+		if b == `/` && i + 1 < text.len && text[i + 1] == `/` {
+			in_line_comment = true
+			i += 2
+			continue
+		}
+		if b == `/` && i + 1 < text.len && text[i + 1] == `*` {
+			block_comment_depth = 1
+			i += 2
+			continue
+		}
+		if b == `{` {
+			header := stmt_buf.bytestr().trim_space()
+			if depth == 0 && !in_binds && !header.starts_with('/-') && kdl_header_matches(header, 'binds') {
+				in_binds = true
+			} else if in_binds && depth == 1 && !header.starts_with('/-') {
+				bind_start = if stmt_first_pos >= 0 { stmt_first_pos } else { i }
+				bind_open_brace = i
+				bind_header = header
+			}
+			stmt_buf.clear()
+			stmt_first_pos = -1
+			depth++
+			i++
+			continue
+		}
+		if b == `}` {
+			depth--
+			if depth < 0 {
+				depth = 0
+			}
+			if in_binds && depth == 1 && bind_open_brace >= 0 {
+				combo := kdl_first_token(bind_header)
+				if combo.len > 0 && !combo.starts_with('/-') {
+					body := text[bind_open_brace + 1..i]
+					span_end := kdl_advance_past_optional_semicolon(text, i + 1)
+					spans << KdlBindSpan{
+						start:  bind_start
+						end:    span_end
+						combo:  combo
+						action: kdl_extract_bind_action(body)
+					}
+				}
+				bind_start = -1
+				bind_open_brace = -1
+				bind_header = ''
+			} else if in_binds && depth == 0 {
+				in_binds = false
+				if close_brace < 0 {
+					close_brace = i
+				}
+			}
+			stmt_buf.clear()
+			stmt_first_pos = -1
+			i++
+			continue
+		}
+		if b == `\n` {
+			if depth <= 1 && kdl_strip_line_continuation(mut stmt_buf) {
+				i++
+				continue
+			}
+			stmt_buf.clear()
+			stmt_first_pos = -1
+			i++
+			continue
+		}
+		if b == `;` {
+			stmt_buf.clear()
+			stmt_first_pos = -1
+			i++
+			continue
+		}
+		if b == ` ` || b == `\t` || b == `\r` {
+			if stmt_first_pos >= 0 && depth <= 1 {
+				stmt_buf << b
+			}
+			i++
+			continue
+		}
+		if stmt_first_pos < 0 {
+			stmt_first_pos = i
+		}
+		if depth <= 1 {
+			stmt_buf << b
+		}
+		i++
+	}
+	return KdlBindsScan{
+		spans:       spans
+		close_brace: close_brace
+	}
+}
+
+fn niri_window_rule_spans(text string) []KdlRuleSpan {
+	mut spans := []KdlRuleSpan{}
+	mut i := 0
+	mut depth := 0
+	mut in_rule := false
+	mut in_string := false
+	mut in_line_comment := false
+	mut block_comment_depth := 0
+	mut stmt_buf := []u8{}
+	mut stmt_first_pos := -1
+	mut rule_start := -1
+	mut rule_open_brace := -1
+
+	for i < text.len {
+		b := text[i]
+		if in_line_comment {
+			if b == `\n` {
+				in_line_comment = false
+				stmt_buf.clear()
+				stmt_first_pos = -1
+			}
+			i++
+			continue
+		}
+		if block_comment_depth > 0 {
+			if b == `/` && i + 1 < text.len && text[i + 1] == `*` {
+				block_comment_depth++
+				i += 2
+				continue
+			}
+			if b == `*` && i + 1 < text.len && text[i + 1] == `/` {
+				block_comment_depth--
+				if block_comment_depth == 0 && stmt_buf.len > 0 {
+					stmt_buf << ` `
+				}
+				i += 2
+				continue
+			}
+			i++
+			continue
+		}
+		if in_string {
+			if depth == 0 {
+				stmt_buf << b
+			}
+			if b == `\\` && i + 1 < text.len {
+				i++
+				if depth == 0 {
+					stmt_buf << text[i]
+				}
+				i++
+				continue
+			}
+			if b == `"` {
+				in_string = false
+			}
+			i++
+			continue
+		}
+		hashes := kdl_raw_string_hashes(text, i)
+		if hashes >= 0 {
+			end_idx, _ := kdl_skip_raw_string(text, i, hashes)
+			if stmt_first_pos < 0 {
+				stmt_first_pos = i
+			}
+			if depth == 0 {
+				for k := i; k <= end_idx && k < text.len; k++ {
+					stmt_buf << text[k]
+				}
+			}
+			i = end_idx + 1
+			continue
+		}
+		if b == `"` {
+			in_string = true
+			if stmt_first_pos < 0 {
+				stmt_first_pos = i
+			}
+			if depth == 0 {
+				stmt_buf << b
+			}
+			i++
+			continue
+		}
+		if b == `/` && i + 1 < text.len && text[i + 1] == `/` {
+			in_line_comment = true
+			i += 2
+			continue
+		}
+		if b == `/` && i + 1 < text.len && text[i + 1] == `*` {
+			block_comment_depth = 1
+			i += 2
+			continue
+		}
+		if b == `{` {
+			header := stmt_buf.bytestr().trim_space()
+			if depth == 0 && !header.starts_with('/-') && kdl_header_matches(header, 'window-rule') {
+				in_rule = true
+				rule_start = if stmt_first_pos >= 0 { stmt_first_pos } else { i }
+				rule_open_brace = i
+			}
+			stmt_buf.clear()
+			stmt_first_pos = -1
+			depth++
+			i++
+			continue
+		}
+		if b == `}` {
+			depth--
+			if depth < 0 {
+				depth = 0
+			}
+			if in_rule && depth == 0 && rule_open_brace >= 0 {
+				block := text[rule_open_brace + 1..i]
+				cleaned := kdl_strip_comments_respecting_strings(block)
+				mut matcher := ''
+				mut effects := []string{}
+				for stmt in kdl_split_statements(cleaned) {
+					if stmt.starts_with('match ') || stmt.starts_with('match\t') {
+						matcher = stmt[6..].trim_space()
+					} else {
+						effects << stmt
+					}
+				}
+				if matcher.len > 0 || effects.len > 0 {
+					span_end := kdl_advance_past_optional_semicolon(text, i + 1)
+					spans << KdlRuleSpan{
+						start:   rule_start
+						end:     span_end
+						matcher: if matcher.len > 0 { matcher } else { '(all)' }
+						effect:  effects.join('; ')
+						raw:     block.trim_space()
+					}
+				}
+				in_rule = false
+				rule_start = -1
+				rule_open_brace = -1
+			}
+			stmt_buf.clear()
+			stmt_first_pos = -1
+			i++
+			continue
+		}
+		if b == `\n` {
+			if depth == 0 && kdl_strip_line_continuation(mut stmt_buf) {
+				i++
+				continue
+			}
+			stmt_buf.clear()
+			stmt_first_pos = -1
+			i++
+			continue
+		}
+		if b == `;` {
+			stmt_buf.clear()
+			stmt_first_pos = -1
+			i++
+			continue
+		}
+		if b == ` ` || b == `\t` || b == `\r` {
+			if stmt_first_pos >= 0 && depth == 0 {
+				stmt_buf << b
+			}
+			i++
+			continue
+		}
+		if stmt_first_pos < 0 {
+			stmt_first_pos = i
+		}
+		if depth == 0 {
+			stmt_buf << b
+		}
+		i++
+	}
+	return spans
+}
+
+fn remove_kdl_block_at(text string, start int, end int) string {
+	mut line_start := start
+	for line_start > 0 && text[line_start - 1] != `\n` {
+		line_start--
+	}
+	mut line_end := end
+	for line_end < text.len && text[line_end] != `\n` && text[line_end] != `\r` {
+		line_end++
+	}
+	if text[line_start..start].trim_space().len == 0 && text[end..line_end].trim_space().len == 0 {
+		mut cut_end := line_end
+		if cut_end < text.len && text[cut_end] == `\r` {
+			cut_end++
+		}
+		if cut_end < text.len && text[cut_end] == `\n` {
+			cut_end++
+			return text[..line_start] + text[cut_end..]
+		}
+		if line_start > 0 && text[line_start - 1] == `\n` {
+			mut cut_start := line_start - 1
+			if cut_start > 0 && text[cut_start - 1] == `\r` {
+				cut_start--
+			}
+			return text[..cut_start] + text[cut_end..]
+		}
+		return text[..line_start] + text[cut_end..]
+	}
+	return text[..start] + text[end..]
+}
+
 // parse_niri_binds extracts binds from a Niri KDL `binds { ... }` block.
 pub fn parse_niri_binds(text string) []FormatKeybindEntry {
-	mut out := []FormatKeybindEntry{}
-	mut in_binds := false
-	mut depth := 0
-	for raw_line in text.split('\n') {
-		line := raw_line.trim_space()
-		if !in_binds {
-			if line.starts_with('binds ') || line == 'binds {' || line.starts_with('binds {') {
-				in_binds = true
-				depth = 1
-			}
-			continue
-		}
-		if line == '}' {
-			depth--
-			if depth <= 0 {
-				break
-			}
-			continue
-		}
-		if line.len == 0 || line.starts_with('//') {
-			continue
-		}
-		// Form: Mod+T { spawn "cmd" "..."; }  or  Mod+Q { close-window; }
-		brace := line.index('{') or { continue }
-		combo := line[..brace].trim_space()
-		// Strip trailing bind properties such as allow-when-locked=true
-		combo_clean := combo.split(' ')[0]
-		mut action := line[brace + 1..].trim_space()
-		if action.ends_with('}') {
-			action = action[..action.len - 1].trim_space()
-		}
-		if action.ends_with(';') {
-			action = action[..action.len - 1].trim_space()
-		}
-		if combo_clean.len > 0 {
-			out << FormatKeybindEntry{ combo: combo_clean, action: action, source: 'niri' }
+	scan := niri_binds_scan(text)
+	mut out := []FormatKeybindEntry{cap: scan.spans.len}
+	for s in scan.spans {
+		out << FormatKeybindEntry{
+			combo:  s.combo
+			action: s.action
+			source: 'niri'
 		}
 	}
 	return out
@@ -74,29 +809,13 @@ pub fn parse_niri_binds(text string) []FormatKeybindEntry {
 
 // parse_niri_window_rules extracts window-rule blocks from Niri KDL.
 pub fn parse_niri_window_rules(text string) []RuleEntry {
-	mut out := []RuleEntry{}
-	mut rest := text
-	for {
-		start := rest.index('window-rule {') or { break }
-		rest = rest[start + 13..]
-		end := rest.index('\n}') or { break }
-		block := rest[..end]
-		rest = rest[end + 2..]
-		mut matcher := ''
-		mut effects := []string{}
-		for raw in block.split('\n') {
-			line := raw.trim_space()
-			if line.starts_with('match ') {
-				matcher = line[6..].trim_space()
-				if matcher.ends_with(';') { matcher = matcher[..matcher.len - 1].trim_space() }
-			} else if line.len > 0 && !line.starts_with('//') {
-				mut e := line
-				if e.ends_with(';') { e = e[..e.len - 1].trim_space() }
-				effects << e
-			}
-		}
-		if matcher.len > 0 {
-			out << RuleEntry{ matcher: matcher, effect: effects.join('; '), raw: block.trim_space() }
+	spans := niri_window_rule_spans(text)
+	mut out := []RuleEntry{cap: spans.len}
+	for s in spans {
+		out << RuleEntry{
+			matcher: s.matcher
+			effect:  s.effect
+			raw:     s.raw
 		}
 	}
 	return out

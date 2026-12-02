@@ -69,3 +69,75 @@ fn test_compositor_rules_sway_recursive_include() {
 	rules := parse_sway_window_rules(text)
 	assert rules.len == 2
 }
+
+fn test_compositor_rules_niri_exact_single_removal_and_formatting() {
+	dir := rules_tmpdir()
+	defer { os.rmdir_all(dir) or {} }
+	path := os.join_path(dir, 'config.kdl')
+	// Duplicate rules and non-default indentation/semicolon formatting
+	content := 'window-rule {\n  match app-id="dup";\n  open-floating true;\n}\nwindow-rule {\n    match app-id="dup"\n    open-floating true\n}\n'
+	os.write_file(path, content) or { panic(err) }
+
+	rm := compositor_rules_result(CompositorRulesOptions{ action: 'remove', compositor: 'niri', file: path, index: 0, yes: true })
+	assert rm.ok
+	after := os.read_file(path) or { panic(err) }
+	remaining := parse_niri_window_rules(after)
+	// Only the first copy was removed; the second copy survives!
+	assert remaining.len == 1
+	assert remaining[0].matcher == 'app-id="dup"'
+	assert after.contains('    match app-id="dup"')
+
+	// Missing rule fails cleanly with an error instead of returning ok
+	if _ := remove_rule_from_text(.niri, 'window-rule {\n    match app-id="other"\n}\n', [
+		RuleEntry{ matcher: 'app-id="dup"', effect: 'open-floating true' },
+	], 0) {
+		assert false
+	}
+}
+
+fn test_compositor_rules_reject_malformed_inputs() {
+	dir := rules_tmpdir()
+	defer { os.rmdir_all(dir) or {} }
+	path := os.join_path(dir, 'config.kdl')
+	os.write_file(path, '') or { panic(err) }
+
+	bad := [
+		['app-id="a"\nwindow-rule {', 'open-floating true'],
+		['app-id="a"', 'open-floating true\r'],
+		['app-id="a"', 'open-floating true\x00'],
+		['app-id="a" } window-rule {', 'open-floating true'],
+		['app-id="a"', 'open-floating true } evil {'],
+		['app-id="unclosed', 'open-floating true'],
+	]
+	for pair in bad {
+		res := compositor_rules_result(CompositorRulesOptions{ action: 'add', compositor: 'niri', file: path, matcher: pair[0], effect: pair[1], yes: true })
+		assert !res.ok
+		if _ := render_rule_for(.niri, pair[0], pair[1]) {
+			assert false
+		}
+	}
+
+	// Balanced KDL nested block effect and raw-string semicolons remain valid
+	ok_nested := render_rule_for(.niri, 'app-id="firefox"', 'default-column-width { proportion 0.5; }') or {
+		assert false, err.msg()
+		''
+	}
+	assert ok_nested.contains('default-column-width { proportion 0.5; }')
+	ok_raw := render_rule_for(.niri, 'title=r#"a";b"#', 'open-floating true') or {
+		assert false, err.msg()
+		''
+	}
+	assert ok_raw.contains('title=r#"a";b"#')
+
+	// Sway matcher allows trailing spaces after closing bracket
+	ok_sway := render_rule_for(.sway, '[app_id="kitty"]  ', 'floating enable') or {
+		assert false, err.msg()
+		''
+	}
+	assert ok_sway.contains('[app_id="kitty"]')
+
+	// labwc rejects raw XML delimiters in render_rule_for & compositor_rules_result
+	if _ := render_rule_for(.labwc, 'kitty"><evil', 'ToggleFloating') {
+		assert false
+	}
+}
