@@ -30,6 +30,8 @@ pub const qt_toolkits = ['qt6ct', 'qt5ct']
 pub const qt_consumer_names = ['qt6ct', 'qt5ct', 'kde']
 pub const qt_scheme_name = 'hornero-signal.conf'
 const qt_marker = '; hornero-managed: custom_palette, color_scheme_path (horneroctl appearance set-qt <toolkit>=off to opt out)'
+const qt_default_general_font = 'IBM Plex Sans,11,-1,5,400,0,0,0,0,0,0,0,0,0,0,1'
+const qt_default_fixed_font = 'IBM Plex Mono,11,-1,5,400,0,0,0,0,0,0,0,0,0,0,1'
 
 // Retired / packaged scheme names that identify a stale pre-Signal Hornero
 // config, safe to migrate (with a backup).
@@ -247,16 +249,85 @@ fn qt_conf_class(text string, our_scheme string) string {
 	return 'user-palette'
 }
 
+fn qt_font_value_empty(val string) bool {
+	trimmed := val.trim_space()
+	return trimmed.len == 0 || trimmed in ['""', "''", '@Invalid()', '(empty)']
+}
+
+// qt_ensure_default_fonts ensures [Fonts] has non-empty general and fixed
+// entries so Qt6/libqt6ct never emits QFont::fromString '(empty)' at startup.
+fn qt_ensure_default_fonts(text string) string {
+	cur_general := qt_ini_value(text, 'Fonts', 'general')
+	cur_fixed := qt_ini_value(text, 'Fonts', 'fixed')
+	need_general := qt_font_value_empty(cur_general)
+	need_fixed := qt_font_value_empty(cur_fixed)
+	if !need_general && !need_fixed {
+		return text
+	}
+	mut out := []string{}
+	mut in_fonts := false
+	mut has_fonts_group := false
+	mut replaced_general := false
+	mut replaced_fixed := false
+	for line in text.split_into_lines() {
+		s := line.trim_space()
+		mut next := line
+		if s.starts_with('[') {
+			in_fonts = s == '[Fonts]'
+			if in_fonts {
+				has_fonts_group = true
+			}
+		} else if in_fonts && need_general && s.starts_with('general=') {
+			next = 'general=${qt_default_general_font}'
+			replaced_general = true
+		} else if in_fonts && need_fixed && s.starts_with('fixed=') {
+			next = 'fixed=${qt_default_fixed_font}'
+			replaced_fixed = true
+		}
+		out << next
+	}
+	mut missing := []string{}
+	if need_general && !replaced_general {
+		missing << 'general=${qt_default_general_font}'
+	}
+	if need_fixed && !replaced_fixed {
+		missing << 'fixed=${qt_default_fixed_font}'
+	}
+	if missing.len > 0 {
+		if has_fonts_group {
+			mut idx := -1
+			for i, item in out {
+				if item.trim_space() == '[Fonts]' {
+					idx = i
+					break
+				}
+			}
+			if idx >= 0 {
+				for i, entry in missing {
+					out.insert(idx + 1 + i, entry)
+				}
+			}
+		} else {
+			if out.len > 0 && out.last().trim_space().len > 0 {
+				out << ''
+			}
+			out << '[Fonts]'
+			out << missing
+		}
+	}
+	return out.join('\n') + '\n'
+}
+
 // qt_base_conf is the starting point for a fresh install: the packaged
-// factory file when present, else a minimal Fusion config.
+// factory file when present, else a minimal Fusion config with Signal fonts.
 fn qt_base_conf(toolkit string) string {
 	raw_dirs := os.getenv('XDG_CONFIG_DIRS')
 	dirs := if raw_dirs.len > 0 { raw_dirs.split(':').filter(it.len > 0) } else { ['/etc/xdg'] }
 	for d in dirs {
 		raw := os.read_file(os.join_path(d, toolkit, '${toolkit}.conf')) or { continue }
-		return raw
+		return qt_ensure_default_fonts(raw)
 	}
-	return '[Appearance]\nstyle=Fusion\nstandard_dialogs=default\n'
+	return '[Appearance]\nstyle=Fusion\nstandard_dialogs=default\n\n[Fonts]\ngeneral=${qt_default_general_font}\nfixed=${qt_default_fixed_font}\n'
 }
 
 fn qt_backup(toolkit string, conf string) !string {
@@ -299,7 +370,7 @@ pub fn qt_sync_toolkit(toolkit string, theme SignalTheme, dry_run bool) QtSyncRe
 		}
 	}
 	base := if has_conf { existing } else { qt_base_conf(toolkit) }
-	next_conf := qt_set_managed_keys(base, scheme_path)
+	next_conf := qt_ensure_default_fonts(qt_set_managed_keys(base, scheme_path))
 	scheme_changed := (os.read_file(scheme_path) or { '' }) != rendered
 	conf_changed := next_conf != existing
 	if !scheme_changed && !conf_changed {

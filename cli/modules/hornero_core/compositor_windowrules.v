@@ -58,24 +58,118 @@ fn rules_mutation_supported(kind CompositorKind) bool {
 	return kind in [.niri, .sway, .scroll, .mango, .labwc]
 }
 
-fn render_rule_for(kind CompositorKind, matcher string, effect string) string {
+fn sway_validate_matcher(matcher string) ! {
+	has_outer := matcher.starts_with('[')
+	mut depth := 0
+	mut in_string := false
+	mut i := 0
+	for i < matcher.len {
+		b := matcher[i]
+		if in_string {
+			if b == `\\` && i + 1 < matcher.len {
+				i += 2
+				continue
+			}
+			if b == `"` {
+				in_string = false
+			}
+			i++
+			continue
+		}
+		if b == `"` {
+			in_string = true
+			i++
+			continue
+		}
+		if b == `[` {
+			if !has_outer {
+				return error('unquoted [ in Sway matcher')
+			}
+			depth++
+			if depth > 1 {
+				return error('nested [ in Sway matcher')
+			}
+		} else if b == `]` {
+			if !has_outer {
+				return error('unquoted ] in Sway matcher')
+			}
+			depth--
+			if depth < 0 || (depth == 0 && i != matcher.len - 1) {
+				return error('premature closing ] in Sway matcher')
+			}
+		}
+		i++
+	}
+	if in_string {
+		return error('unterminated string in Sway matcher')
+	}
+	if has_outer && depth != 0 {
+		return error('unclosed [ in Sway matcher')
+	}
+}
+
+fn validate_rule_inputs(kind CompositorKind, matcher string, effect string) ! {
+	if matcher.trim_space().len == 0 || effect.trim_space().len == 0 {
+		return error('matcher and effect must not be empty')
+	}
+	if has_unsafe_control_chars(matcher) || has_unsafe_control_chars(effect) {
+		return error('control characters (newlines or NUL) are not allowed in window rule inputs')
+	}
+	match kind {
+		.niri {
+			kdl_validate_inline_fragment(matcher, false) or {
+				return error('invalid Niri window-rule matcher: ${err.msg()}')
+			}
+			if kdl_has_unquoted_char(matcher, `;`) {
+				return error('semicolons are not allowed in Niri window-rule matcher')
+			}
+			kdl_validate_inline_fragment(effect, true) or {
+				return error('invalid Niri window-rule effect: ${err.msg()}')
+			}
+		}
+		.sway, .scroll {
+			sway_validate_matcher(matcher)!
+		}
+		.labwc {
+			for val in [matcher, effect] {
+				if val.contains('<') || val.contains('>') || val.contains('"') {
+					return error('unsafe XML delimiter in labwc window rule input')
+				}
+			}
+		}
+		else {}
+	}
+}
+
+fn render_rule_for(kind CompositorKind, matcher string, effect string) !string {
+	validate_rule_inputs(kind, matcher, effect)!
 	return match kind {
 		.niri { render_niri_window_rule(matcher, effect) }
 		.sway, .scroll { render_sway_window_rule(matcher, effect) }
 		.mango { render_mango_window_rule(matcher, effect) }
-		.labwc { '<windowRule identifier="${matcher}"><action name="${effect}"/></windowRule>' }
+		.labwc {
+			'<windowRule identifier="${xml_escape_attr(matcher)}"><action name="${xml_escape_attr(effect)}"/></windowRule>'
+		}
 		else { '' }
 	}
 }
 
-fn remove_rule_from_text(kind CompositorKind, text string, rules []RuleEntry, idx int) string {
+fn remove_rule_from_text(kind CompositorKind, text string, rules []RuleEntry, idx int) !string {
+	if idx < 0 || idx >= rules.len {
+		return error('rule index ${idx} out of range')
+	}
 	target := rules[idx]
 	if kind == .niri {
-		rendered := render_niri_window_rule(target.matcher, target.effect)
-		if text.contains(rendered) {
-			return text.replace(rendered, '')
+		spans := niri_window_rule_spans(text)
+		if idx < spans.len && spans[idx].matcher == target.matcher && spans[idx].effect == target.effect {
+			return remove_kdl_block_at(text, spans[idx].start, spans[idx].end)
 		}
-		return text
+		for s in spans {
+			if s.matcher == target.matcher && s.effect == target.effect {
+				return remove_kdl_block_at(text, s.start, s.end)
+			}
+		}
+		return error('matching niri window-rule not found')
 	}
 	// Line-based formats: drop the exact raw line.
 	mut kept := []string{}
@@ -86,6 +180,9 @@ fn remove_rule_from_text(kind CompositorKind, text string, rules []RuleEntry, id
 			continue
 		}
 		kept << line
+	}
+	if !dropped {
+		return error('matching rule not found in ${kind.str()} config')
 	}
 	return kept.join('\n')
 }
@@ -143,11 +240,18 @@ pub fn compositor_rules_result(opts CompositorRulesOptions) CommandResult {
 	mut new_text := ''
 	if opts.action == 'add' {
 		if kind == .labwc {
+			validate_rule_inputs(kind, opts.matcher, opts.effect) or {
+				return fail_result('compositor rules', err.msg())
+			}
 			new_text = labwc_add_window_rule(text, opts.matcher, opts.effect)
 		} else {
-			rendered := render_rule_for(kind, opts.matcher, opts.effect)
+			rendered := render_rule_for(kind, opts.matcher, opts.effect) or {
+				return fail_result('compositor rules', err.msg())
+			}
 			new_text = text
-			if new_text.len > 0 && !new_text.ends_with('\n') { new_text += '\n' }
+			if new_text.len > 0 && !new_text.ends_with('\n') {
+				new_text += '\n'
+			}
 			new_text += rendered
 		}
 	} else {
@@ -156,8 +260,13 @@ pub fn compositor_rules_result(opts CompositorRulesOptions) CommandResult {
 		}
 		if kind == .labwc {
 			new_text = labwc_remove_window_rule(text, opts.index)
+			if new_text == text {
+				return fail_result('compositor rules', 'rule index ${opts.index} not found in ${path}.')
+			}
 		} else {
-			new_text = remove_rule_from_text(kind, text, rules, opts.index)
+			new_text = remove_rule_from_text(kind, text, rules, opts.index) or {
+				return fail_result('compositor rules', err.msg())
+			}
 		}
 	}
 	if opts.dry_run {

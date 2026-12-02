@@ -9,6 +9,51 @@ fn test_parse_niri_binds_fixture() {
 	assert binds[1].combo == 'Mod+Q'
 }
 
+fn test_parse_niri_binds_multiline_and_strings_comments() {
+	text := '
+binds {
+    Mod+Space {
+        spawn "horneroctl" "launcher";
+    }
+    // Comment with { braces }
+    Mod+X hotkey-overlay-title="Open {Braces}" {
+        spawn "sh" "-c" "echo {hi}; // not comment"; // trailing } comment
+    }
+    /* block comment
+       with } brace */
+    Mod+D { spawn "horneroctl" "dashboard"; }
+}
+'
+	binds := parse_niri_binds(text)
+	assert binds.len == 3
+	assert binds[0].combo == 'Mod+Space'
+	assert binds[0].action == 'spawn "horneroctl" "launcher"'
+	assert binds[1].combo == 'Mod+X'
+	assert binds[1].action == 'spawn "sh" "-c" "echo {hi}; // not comment"'
+	assert binds[2].combo == 'Mod+D'
+	assert binds[2].action == 'spawn "horneroctl" "dashboard"'
+}
+
+fn test_parse_niri_window_rules_nested_braces_and_comments() {
+	text := '
+window-rule {
+    match app-id=r#"^org\\.mozilla\\.firefox$"#
+    // keep {comment} ignored
+    default-column-width {
+        proportion 0.5
+    }
+}
+window-rule {
+    match title="PiP"
+    open-floating true
+}
+'
+	rules := parse_niri_window_rules(text)
+	assert rules.len == 2
+	assert rules[0].matcher == 'app-id=r#"^org\\.mozilla\\.firefox$"#'
+	assert rules[1].matcher == 'title="PiP"'
+}
+
 fn test_parse_niri_window_rules_fixture() {
 	text := 'window-rule {\n    match app-id="org.telegram"\n    open-floating true\n}\nwindow-rule {\n    match title="PiP"\n    open-floating true\n}\n'
 	rules := parse_niri_window_rules(text)

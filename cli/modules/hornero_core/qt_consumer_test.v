@@ -313,3 +313,28 @@ fn test_kde_absent_writes_nothing() {
 		assert kde_doctor_check(qt_theme('hornero-signal-night')).ok
 	})
 }
+
+fn test_qt_base_conf_includes_signal_fonts_defaults() {
+	with_qt_env('base-fonts', fn (tmp string) {
+		for toolkit in qt_toolkits {
+			base := qt_base_conf(toolkit)
+			assert qt_ini_value(base, 'Fonts', 'general') == qt_default_general_font
+			assert qt_ini_value(base, 'Fonts', 'fixed') == qt_default_fixed_font
+		}
+		// Fresh sync without /etc/xdg/<toolkit>/<toolkit>.conf populates [Fonts]
+		qt_install_plugin(tmp, 'qt6ct')
+		qt_live('hornero-signal-night')
+		assert qt_sync_all(false)[0].status == 'synced'
+		conf := os.read_file(qt_conf_file('qt6ct')) or { panic(err) }
+		assert qt_ini_value(conf, 'Fonts', 'general') == qt_default_general_font
+		assert qt_ini_value(conf, 'Fonts', 'fixed') == qt_default_fixed_font
+		// Stale conf with empty [Fonts] keys gets repaired, while user fonts are kept
+		os.write_file(qt_conf_file('qt6ct'), '[Appearance]\ncustom_palette=false\n\n[Fonts]\ngeneral=\nfixed=(empty)\n') or {
+			panic(err)
+		}
+		qt_sync_all(false)
+		repaired := os.read_file(qt_conf_file('qt6ct')) or { panic(err) }
+		assert qt_ini_value(repaired, 'Fonts', 'general') == qt_default_general_font
+		assert qt_ini_value(repaired, 'Fonts', 'fixed') == qt_default_fixed_font
+	})
+}
