@@ -7,7 +7,7 @@
 apiVersion: hornero.os/v1
 kind: CompositionManifest
 name: hornero-0.2.1
-date: "2026-12-02"
+date: "2026-12-03"
 description: >-
   Unpublished post-v0.2.0 pre-2.0.0 package candidate. Pins the live
   component mains verified on 2026-12-02 (hornero-shell at 5a981fb,
