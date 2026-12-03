@@ -380,6 +380,7 @@ fn test_kernel_f3_migrate_executes_all_planned_steps() {
 		cachyos_repo_enabled: false
 		mkinitcpio_hooks:     ['base', 'udev', 'encrypt', 'filesystems']
 		recovery_mode:        'grub-btrfs'
+		esp_free_kb:          512 * 1024
 	}
 	res := kernel_migrate_report_from(probe, KernelOptions{
 		action:  'migrate'
