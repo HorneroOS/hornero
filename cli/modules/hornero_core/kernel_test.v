@@ -2,6 +2,24 @@ module hornero_core
 
 import os
 
+fn kernel_test_save_env(keys []string) map[string]string {
+	mut saved := map[string]string{}
+	for k in keys {
+		saved[k] = os.getenv(k)
+	}
+	return saved
+}
+
+fn kernel_test_restore_env(saved map[string]string) {
+	for k, v in saved {
+		if v.len == 0 {
+			os.unsetenv(k)
+		} else {
+			os.setenv(k, v, true)
+		}
+	}
+}
+
 fn test_kernel_catalogue_includes_arch_and_cachyos_providers() {
 	cat := kernel_catalogue()
 	ids := cat.map(it.id)
@@ -324,7 +342,7 @@ fn test_kernel_f3_migrate_executes_all_planned_steps() {
 		os.chmod(b, 0o755) or { assert false }
 	}
 
-	saved := package_ops_test_save_env([
+	saved := kernel_test_save_env([
 		'PATH',
 		'HORNERO_PKEXEC_BIN',
 		'HORNERO_PACMAN_BIN',
@@ -351,7 +369,7 @@ fn test_kernel_f3_migrate_executes_all_planned_steps() {
 	os.setenv('HORNERO_DF_BIN', '/nonexistent-df', true)
 	os.setenv('HORNERO_BOOT_DIR', boot_dir, true)
 	defer {
-		package_ops_test_restore_env(saved)
+		kernel_test_restore_env(saved)
 		os.rmdir_all(root) or {}
 	}
 
