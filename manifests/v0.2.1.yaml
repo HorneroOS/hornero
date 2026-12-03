@@ -7,7 +7,7 @@
 apiVersion: hornero.os/v1
 kind: CompositionManifest
 name: hornero-0.2.1
-date: "2026-12-02"
+date: "2026-12-03"
 description: >-
   Unpublished post-v0.2.0 pre-2.0.0 package candidate. Pins the live
   component mains verified on 2026-12-02 (hornero-shell at 5a981fb,
@@ -22,29 +22,29 @@ components:
   shell:
     repo: https://github.com/HorneroOS/shell
     ref: main
-    sha: 5a981fb6246fca7b29700f899451db5ef2b805ab
+    sha: 55c4eb62b62f6cc7777f275b9709f50534d293e8
     status: pinned
-    subject: "feat(shell): add visual personalities, Control Center disclosure & Welcome builder (#793)"
+    subject: "feat(shell): add plugin Update All & Auto-Update and elevate flagship defaults (#795)"
     notes: >-
-      Live HorneroOS/shell main verified by ls-remote on 2026-12-02;
-      pending pkg/hornero-shell-v2.1.0 tag and AUR hornero-shell 2.1.0-2.
+      Live HorneroOS/shell main verified by ls-remote on 2026-12-03;
+      tagged pkg/hornero-shell-v2.1.2 (AUR hornero-shell 2.1.2-2).
   config:
     repo: https://github.com/HorneroOS/config
     ref: main
-    sha: ddaf91a65da51a95f28c165886c780008da3d5c2
+    sha: d0894a6ca116abb2d283bc49f5dae479ab2eedcd
     status: pinned
-    subject: "feat(config): add starter nests, sync shell.default.json, and refine compositors (#211)"
+    subject: "feat(config): sync flagship shell defaults and support cozy/pixel nest faces (#213)"
     notes: >-
-      Live HorneroOS/config main verified by ls-remote on 2026-12-02;
-      pending pkg/hornero-config-v0.13.0 tag and AUR hornero-config 0.13.0-1.
+      Live HorneroOS/config main verified by ls-remote on 2026-12-03;
+      tagged pkg/hornero-config-v0.13.2 (AUR hornero-config 0.13.2-1).
   plugins:
     repo: https://github.com/HorneroOS/plugins
     ref: main
-    sha: 18b4d1d43c235b6e4aec8603f005067889bfb13c
+    sha: 2050be296136f17a2638b5f4999e18df2d8f0a0d
     status: pinned
-    subject: "feat(plugins): adapt official plugins to visual personalities, motion tokens, and network scope (#126)"
+    subject: "fix(plugins): guard missing binaries in tailscale and containers polling (#127)"
     notes: >-
-      Live HorneroOS/plugins main verified by ls-remote on 2026-12-02
+      Live HorneroOS/plugins main verified by ls-remote on 2026-12-03
       (37 official plugins).
   horneroctl:
     repo: https://github.com/HorneroOS/hornero
@@ -78,11 +78,11 @@ components:
   qa:
     repo: https://github.com/HorneroOS/qa
     ref: main
-    sha: c63a246780471a0a54b5fc94719dc9f2187e7a0e
+    sha: 4a8a662df7abe06c9115ff324b30b257aad6afaa
     status: pinned
-    subject: "feat(qa): add showcase capture pipeline & compositor baseline validation (#119)"
+    subject: "feat(qa): render real Visual Personalities dashboards in showcase captures (#120)"
     notes: >-
-      Live HorneroOS/qa main verified by ls-remote on 2026-12-02.
+      Live HorneroOS/qa main verified by ls-remote on 2026-12-03.
   docs:
     repo: https://github.com/HorneroOS/docs
     ref: main
@@ -94,11 +94,11 @@ components:
   website:
     repo: https://github.com/HorneroOS/website
     ref: main
-    sha: 54d99f90dd038d14d3e36f8acf1c64cd08545f33
+    sha: fdbb5f16cbccd8ef4a203442a85eb898884a404a
     status: pinned
-    subject: "feat(website): add nests gallery, shell 2.0.0 showcase captures, and narrative polish (#319)"
+    subject: "feat(website): add interactive PersonalityExplorer and real Shell 2.1 showcase captures (#320)"
     notes: >-
-      Live HorneroOS/website main verified by ls-remote on 2026-12-02.
+      Live HorneroOS/website main verified by ls-remote on 2026-12-03.
   playground:
     repo: https://github.com/HorneroOS/playground
     ref: main

@@ -71,6 +71,15 @@ fn test_nest_validation_rejects_disallowed_fields_and_unsafe_values() {
 		return
 	}.id == 'cozy-desktop'
 
+	for face in ['cozy', 'pixel'] {
+		ok_face := '{"schemaVersion":1,"id":"f-${face}","name":"Face","personality":"cozy","theme":"hornero-signal-night","layoutPreset":"hornero-left","experienceMode":"everyday","workspaceFace":"${face}"}'
+		parsed := parse_nest_json(ok_face, '${face}.json') or {
+			assert false, err.msg()
+			return
+		}
+		assert parsed.workspace_face == face
+	}
+
 	bad_cases := [
 		'{"schemaVersion":1,"id":"x","name":"X","personality":"cozy","theme":"hornero-signal-night","layoutPreset":"hornero-left","experienceMode":"everyday","exec":"rm -rf /"}',
 		'{"schemaVersion":2,"id":"x","name":"X","personality":"cozy","theme":"hornero-signal-night","layoutPreset":"hornero-left","experienceMode":"everyday"}',

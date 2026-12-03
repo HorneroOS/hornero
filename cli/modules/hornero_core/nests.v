@@ -13,7 +13,7 @@ import x.json2
 
 pub const nest_schema_version = 1
 
-pub const nest_workspace_faces = ['plate', 'morph', 'trace', 'cockpit', 'minimal']
+pub const nest_workspace_faces = ['plate', 'morph', 'trace', 'cockpit', 'minimal', 'cozy', 'pixel']
 
 const nest_allowed_keys = [
 	'\$schema',
