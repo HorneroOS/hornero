@@ -414,7 +414,7 @@ fn expand_output_prefix(raw string) string {
 // symlinks and re-appends the rest, so a not-yet-created output is judged
 // by where its parent really lives.
 fn real_prefix(path string) string {
-	mut existing := path
+	mut existing := if path.len > 1 { path.trim_right('/') } else { path }
 	mut rest := []string{}
 	for existing.len > 1 && !os.exists(existing) {
 		rest.prepend(os.file_name(existing))
@@ -427,9 +427,24 @@ fn real_prefix(path string) string {
 	return real
 }
 
+// has_dangling_symlink reports whether path or any non-existent ancestor is a
+// broken symlink.
+fn has_dangling_symlink(path string) bool {
+	mut cur := if path.len > 1 { path.trim_right('/') } else { path }
+	for cur.len > 1 && !os.exists(cur) {
+		if os.is_link(cur) {
+			return true
+		}
+		cur = os.dir(cur)
+	}
+	return false
+}
+
 // jail_output expands an output path and proves it stays under
 // $XDG_CONFIG_HOME, $XDG_CACHE_HOME or $XDG_DATA_HOME after symlink
-// resolution. `..` segments and symlink escapes are rejected.
+// resolution of its parent directory. `..` segments and parent-directory
+// symlink escapes are rejected, while a leaf symlink in a jailed real parent
+// directory is allowed so atomic rename can replace it safely.
 pub fn jail_output(raw string) !string {
 	if !output_has_allowed_prefix(raw) {
 		return error('output must start with \${XDG_CONFIG_HOME}/, \${XDG_CACHE_HOME}/, \${XDG_DATA_HOME}/ or ~/ (got "${raw}")')
@@ -437,13 +452,32 @@ pub fn jail_output(raw string) !string {
 	if raw.contains('\x00') || raw.split('/').any(it == '..') {
 		return error('output "${raw}" may not contain ".."')
 	}
-	return jail_expanded(expand_output_prefix(raw), raw, false)
+	return jail_expanded_with(expand_output_prefix(raw), raw, false, true)
+}
+
+fn jail_output_dir(raw string) !string {
+	if !output_has_allowed_prefix(raw) {
+		return error('output must start with \${XDG_CONFIG_HOME}/, \${XDG_CACHE_HOME}/, \${XDG_DATA_HOME}/ or ~/ (got "${raw}")')
+	}
+	if raw.contains('\x00') || raw.split('/').any(it == '..') {
+		return error('output "${raw}" may not contain ".."')
+	}
+	return jail_expanded_with(expand_output_prefix(raw), raw, false, false)
 }
 
 // jail_expanded proves an absolute path stays under the XDG directories
 // after symlink resolution (state too when include_state, for snapshot
-// restores); `label` names it in errors.
+// restores); `label` names it in errors. Ancestor symlinks must resolve
+// inside the XDG roots; a leaf file symlink in a jailed parent is allowed.
 pub fn jail_expanded(expanded string, label string, include_state bool) !string {
+	return jail_expanded_with(expanded, label, include_state, true)
+}
+
+fn jail_expanded_with(expanded string, label string, include_state bool, allow_leaf_symlink bool) !string {
+	if expanded.len == 0 || expanded[0] != `/` || expanded.ends_with('/')
+		|| expanded.contains('\x00') || expanded.split('/').any(it == '..' || it == '.') {
+		return error('output "${label}" resolves outside the XDG directories (${expanded})')
+	}
 	p := resolve_paths()
 	mut roots := []string{}
 	mut dirs := [p.config_dir, p.cache_dir, p.data_dir]
@@ -453,9 +487,18 @@ pub fn jail_expanded(expanded string, label string, include_state bool) !string 
 	for root in dirs {
 		roots << real_prefix(root)
 	}
-	mut real := real_prefix(expanded)
-	if os.is_link(expanded) {
-		real = os.real_path(expanded)
+	mut real := ''
+	if allow_leaf_symlink && !(os.is_link(expanded) && os.is_dir(expanded)) {
+		parent := os.dir(expanded)
+		if has_dangling_symlink(parent) {
+			return error('output "${label}" resolves outside the XDG directories (${expanded})')
+		}
+		real = os.join_path(real_prefix(parent), os.file_name(expanded))
+	} else {
+		if has_dangling_symlink(expanded) {
+			return error('output "${label}" resolves outside the XDG directories (${expanded})')
+		}
+		real = real_prefix(expanded)
 	}
 	for root in roots {
 		if real.starts_with(root + '/') {
@@ -493,6 +536,6 @@ pub fn template_applicable(m TemplateManifest) bool {
 	if m.requires.len == 0 {
 		return true
 	}
-	dir := jail_output(m.requires) or { return false }
+	dir := jail_output_dir(m.requires) or { return false }
 	return os.is_dir(dir)
 }

@@ -985,14 +985,171 @@ pub fn parse_shell_lock_process(args []string) !LockProcessCmdOptions {
 }
 
 // WelcomeCmdOptions covers
-// `welcome <status|set-show-on-login|mark-seen|open|reset>`.
+// `welcome <status|set-show-on-login|mark-seen|open|reset|preview-tx>`.
+pub struct WelcomePreviewTxCmdOptions {
+pub:
+	action          string
+	payload         string
+	theme_id        string
+	theme_mode      string
+	wallpaper_path  string
+	layout_preset   string
+	chromatic       string
+	personality     string
+	experience_mode string
+	tx_id           string
+	dry_run         bool
+	yes             bool
+}
+
 pub struct WelcomeCmdOptions {
 pub:
-	leaf     string
-	value    string // set-show-on-login bool arg | open page | mark-seen --revision
-	revision string // mark-seen --revision value
-	dry_run  bool
-	yes      bool
+	leaf       string
+	value      string // set-show-on-login bool arg | open page | mark-seen --revision
+	revision   string // mark-seen --revision value
+	dry_run    bool
+	yes        bool
+	preview_tx WelcomePreviewTxCmdOptions
+}
+
+fn welcome_take_flag_val(args []string, i int, flag string, example string) !(string, int) {
+	a := args[i]
+	if a.starts_with(flag + '=') {
+		v := a.all_after('=')
+		if v.len == 0 {
+			return error('missing value for ${flag}.\nExample: ${example}')
+		}
+		return v, i + 1
+	}
+	if i + 1 >= args.len || args[i + 1].starts_with('-') {
+		return error('missing value for ${flag}.\nExample: ${example}')
+	}
+	return args[i + 1], i + 2
+}
+
+pub fn parse_welcome_preview_tx(args []string) !WelcomePreviewTxCmdOptions {
+	if args.len == 0 {
+		return error('missing preview-tx subcommand.\nExample: horneroctl welcome preview-tx status')
+	}
+	action := args[0]
+	if action !in ['status', 'begin', 'update', 'commit', 'revert', 'clear', 'write'] {
+		return error('unknown welcome preview-tx subcommand: ${action}.\nRun: horneroctl welcome preview-tx --help')
+	}
+	mut payload := ''
+	mut theme_id := ''
+	mut theme_mode := ''
+	mut wallpaper_path := ''
+	mut layout_preset := ''
+	mut chromatic := ''
+	mut personality := ''
+	mut experience_mode := ''
+	mut tx_id := ''
+	mut dry_run := false
+	mut yes := false
+	mut i := 1
+	for i < args.len {
+		a := args[i]
+		if a == '--dry-run' {
+			dry_run = true
+			i++
+			continue
+		}
+		if a == '--yes' {
+			yes = true
+			i++
+			continue
+		}
+		if a == '--payload' || a.starts_with('--payload=') {
+			v, ni := welcome_take_flag_val(args, i, '--payload', 'horneroctl welcome preview-tx write --payload \'{"schemaVersion":1,"active":false}\' --yes')!
+			payload = v
+			i = ni
+			continue
+		}
+		if a == '--theme' || a.starts_with('--theme=') {
+			v, ni := welcome_take_flag_val(args, i, '--theme', 'horneroctl welcome preview-tx update --theme hornero-signal-night --dry-run')!
+			theme_id = v
+			i = ni
+			continue
+		}
+		if a == '--mode' || a.starts_with('--mode=') {
+			v, ni := welcome_take_flag_val(args, i, '--mode', 'horneroctl welcome preview-tx update --mode dark --dry-run')!
+			theme_mode = v
+			i = ni
+			continue
+		}
+		if a == '--wallpaper' || a.starts_with('--wallpaper=') {
+			v, ni := welcome_take_flag_val(args, i, '--wallpaper', 'horneroctl welcome preview-tx update --wallpaper /path/wall.png --dry-run')!
+			wallpaper_path = v
+			i = ni
+			continue
+		}
+		if a == '--layout' || a.starts_with('--layout=') {
+			v, ni := welcome_take_flag_val(args, i, '--layout', 'horneroctl welcome preview-tx update --layout hornero-left --dry-run')!
+			layout_preset = v
+			i = ni
+			continue
+		}
+		if a == '--chromatic' || a.starts_with('--chromatic=') {
+			v, ni := welcome_take_flag_val(args, i, '--chromatic', 'horneroctl welcome preview-tx update --chromatic false --dry-run')!
+			chromatic = v
+			i = ni
+			continue
+		}
+		if a == '--personality' || a.starts_with('--personality=') {
+			v, ni := welcome_take_flag_val(args, i, '--personality', 'horneroctl welcome preview-tx update --personality cozy --dry-run')!
+			personality = v
+			i = ni
+			continue
+		}
+		if a == '--experience' || a.starts_with('--experience=') {
+			v, ni := welcome_take_flag_val(args, i, '--experience', 'horneroctl welcome preview-tx update --experience everyday --dry-run')!
+			experience_mode = v
+			i = ni
+			continue
+		}
+		if a == '--tx-id' || a.starts_with('--tx-id=') {
+			v, ni := welcome_take_flag_val(args, i, '--tx-id', 'horneroctl welcome preview-tx begin --tx-id tx-1 --dry-run')!
+			tx_id = v
+			i = ni
+			continue
+		}
+		if a.starts_with('-') {
+			return error('unknown flag: ${a}.\nExample: horneroctl welcome preview-tx status')
+		}
+		if action == 'write' && payload.len == 0 {
+			payload = a
+			i++
+			continue
+		}
+		return error('unexpected argument: ${a}.\nRun: horneroctl welcome preview-tx --help')
+	}
+	if action == 'status' && (yes || dry_run || payload.len > 0 || theme_id.len > 0 || theme_mode.len > 0
+		|| wallpaper_path.len > 0 || layout_preset.len > 0 || chromatic.len > 0
+		|| personality.len > 0 || experience_mode.len > 0 || tx_id.len > 0) {
+		return error('welcome preview-tx status takes no arguments.\nExample: horneroctl welcome preview-tx status')
+	}
+	if action == 'write' && payload.len == 0 {
+		return error('missing JSON payload for write.\nExample: horneroctl welcome preview-tx write \'{"schemaVersion":1,"active":false}\' --dry-run')
+	}
+	if action in ['commit', 'revert', 'clear'] && (payload.len > 0 || theme_id.len > 0
+		|| theme_mode.len > 0 || wallpaper_path.len > 0 || layout_preset.len > 0
+		|| chromatic.len > 0 || personality.len > 0 || experience_mode.len > 0 || tx_id.len > 0) {
+		return error('welcome preview-tx ${action} takes no field flags.\nExample: horneroctl welcome preview-tx ${action} --dry-run')
+	}
+	return WelcomePreviewTxCmdOptions{
+		action:          action
+		payload:         payload
+		theme_id:        theme_id
+		theme_mode:      theme_mode
+		wallpaper_path:  wallpaper_path
+		layout_preset:   layout_preset
+		chromatic:       chromatic
+		personality:     personality
+		experience_mode: experience_mode
+		tx_id:           tx_id
+		dry_run:         dry_run
+		yes:             yes
+	}
 }
 
 pub fn parse_welcome(args []string) !WelcomeCmdOptions {
@@ -1000,6 +1157,13 @@ pub fn parse_welcome(args []string) !WelcomeCmdOptions {
 		return error('missing subcommand.\nExample: horneroctl welcome status')
 	}
 	leaf := args[0]
+	if leaf == 'preview-tx' {
+		ptx := parse_welcome_preview_tx(args[1..])!
+		return WelcomeCmdOptions{
+			leaf:       leaf
+			preview_tx: ptx
+		}
+	}
 	if leaf !in ['status', 'set-show-on-login', 'mark-seen', 'open', 'reset'] {
 		return error('unknown welcome subcommand: ${leaf}.\nRun: horneroctl welcome --help')
 	}
@@ -1377,5 +1541,159 @@ pub fn parse_compositor_keybinds_cmd(args []string) !CompositorKeybindsCmdOption
 		index:      index
 		dry_run:    dry_run
 		yes:        yes
+	}
+}
+
+// PersonalityCmdOptions covers `appearance personality <get|set> [<id>] [--yes] [--dry-run]`.
+pub struct PersonalityCmdOptions {
+pub:
+	leaf    string // get | set
+	id      string
+	dry_run bool
+	yes     bool
+}
+
+pub fn parse_appearance_personality(args []string) !PersonalityCmdOptions {
+	if args.len == 0 {
+		return error('missing subcommand.\nExample: horneroctl appearance personality get')
+	}
+	leaf := args[0]
+	if leaf !in ['get', 'set'] {
+		return error('unknown personality subcommand: ${leaf}.\nRun: horneroctl appearance personality --help')
+	}
+	mut id := ''
+	mut dry_run := false
+	mut yes := false
+	for a in args[1..] {
+		if a == '--dry-run' {
+			dry_run = true
+			continue
+		}
+		if a == '--yes' {
+			yes = true
+			continue
+		}
+		if a.starts_with('-') {
+			return error('unknown flag: ${a}.\nExample: horneroctl appearance personality ${leaf} --dry-run')
+		}
+		if id.len > 0 {
+			return error('unexpected argument: ${a}.\nRun: horneroctl appearance personality --help')
+		}
+		id = a
+	}
+	if leaf == 'get' && (id.len > 0 || yes) {
+		return error('personality get takes no arguments.\nExample: horneroctl appearance personality get')
+	}
+	if leaf == 'set' && id.len == 0 {
+		return error('missing personality id (cozy|signal|kawaii|quiet|neo|arcade).\nExample: horneroctl appearance personality set cozy --dry-run')
+	}
+	return PersonalityCmdOptions{
+		leaf:    leaf
+		id:      id
+		dry_run: dry_run
+		yes:     yes
+	}
+}
+
+// NestCmdOptions covers `nest <list|show|export|apply> ...`.
+pub struct NestCmdOptions {
+pub:
+	leaf        string // list | show | export | apply
+	target      string // show <id> | export <file> | apply <id|file>
+	id          string // export --id
+	name        string // export --name
+	author      string // export --author
+	description string // export --description
+	dry_run     bool
+	yes         bool
+}
+
+pub fn parse_nest(args []string) !NestCmdOptions {
+	if args.len == 0 {
+		return error('missing subcommand.\nExample: horneroctl nest list')
+	}
+	leaf := args[0]
+	if leaf !in ['list', 'show', 'export', 'apply'] {
+		return error('unknown nest subcommand: ${leaf}.\nRun: horneroctl nest --help')
+	}
+	mut target := ''
+	mut id := ''
+	mut name := ''
+	mut author := ''
+	mut description := ''
+	mut dry_run := false
+	mut yes := false
+	mut i := 1
+	for i < args.len {
+		a := args[i]
+		if a == '--dry-run' {
+			dry_run = true
+			i++
+			continue
+		}
+		if a == '--yes' {
+			yes = true
+			i++
+			continue
+		}
+		if leaf == 'export' && (a == '--id' || a.starts_with('--id=')) {
+			v, ni := welcome_take_flag_val(args, i, '--id', 'horneroctl nest export out.json --id my-nest --dry-run')!
+			id = v
+			i = ni
+			continue
+		}
+		if leaf == 'export' && (a == '--name' || a.starts_with('--name=')) {
+			v, ni := welcome_take_flag_val(args, i, '--name', 'horneroctl nest export out.json --name "My Nest" --dry-run')!
+			name = v
+			i = ni
+			continue
+		}
+		if leaf == 'export' && (a == '--author' || a.starts_with('--author=')) {
+			v, ni := welcome_take_flag_val(args, i, '--author', 'horneroctl nest export out.json --author Hornero --dry-run')!
+			author = v
+			i = ni
+			continue
+		}
+		if leaf == 'export' && (a == '--description' || a.starts_with('--description=')) {
+			v, ni := welcome_take_flag_val(args, i, '--description', 'horneroctl nest export out.json --description "..." --dry-run')!
+			description = v
+			i = ni
+			continue
+		}
+		if a.starts_with('-') {
+			return error('unknown flag: ${a}.\nExample: horneroctl nest ${leaf} --help')
+		}
+		if target.len > 0 {
+			return error('unexpected argument: ${a}.\nRun: horneroctl nest --help')
+		}
+		target = a
+		i++
+	}
+	if leaf == 'list' && (target.len > 0 || dry_run || yes) {
+		return error('nest list takes no arguments.\nExample: horneroctl nest list --json')
+	}
+	if leaf == 'show' {
+		if target.len == 0 {
+			return error('missing nest id.\nExample: horneroctl nest show cozy-desktop')
+		}
+		if dry_run || yes {
+			return error('nest show takes no --dry-run or --yes.\nExample: horneroctl nest show ${target}')
+		}
+	}
+	if leaf == 'export' && target.len == 0 {
+		return error('missing output file.\nExample: horneroctl nest export my-nest.json --dry-run')
+	}
+	if leaf == 'apply' && target.len == 0 {
+		return error('missing nest id or file.\nExample: horneroctl nest apply cozy-desktop --dry-run')
+	}
+	return NestCmdOptions{
+		leaf:        leaf
+		target:      target
+		id:          id
+		name:        name
+		author:      author
+		description: description
+		dry_run:     dry_run
+		yes:         yes
 	}
 }
