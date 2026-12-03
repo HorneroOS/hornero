@@ -22,50 +22,45 @@ components:
   shell:
     repo: https://github.com/HorneroOS/shell
     ref: main
-    sha: 55c4eb62b62f6cc7777f275b9709f50534d293e8
+    sha: 81bc016ccbb77a1f0ed1900d1c071efdb0dd6306
     status: pinned
-    subject: "feat(shell): add plugin Update All & Auto-Update and elevate flagship defaults (#795)"
+    subject: "feat(shell): hover-safe drawers, motion/reduced-motion parity, native keep-awake, calendar CRUD & Kernel/Gaming Control Center (#796)"
     notes: >-
-      Live HorneroOS/shell main verified by ls-remote on 2026-12-03;
-      tagged pkg/hornero-shell-v2.1.2 (AUR hornero-shell 2.1.2-2).
+      Live HorneroOS/shell main verified on 2026-12-03;
+      tagged pkg/hornero-shell-v2.2.0 (AUR hornero-shell 2.2.0-2).
   config:
     repo: https://github.com/HorneroOS/config
     ref: main
-    sha: d0894a6ca116abb2d283bc49f5dae479ab2eedcd
+    sha: 8942bc3b10916bbb53c6e99e3c99a34acfce6837
     status: pinned
-    subject: "feat(config): sync flagship shell defaults and support cozy/pixel nest faces (#213)"
+    subject: "feat(config): Hyprland layer anims & idle inhibitors, systemd slices, SCX profiles, CachyOS repo templates & Thunar seeding (#214)"
     notes: >-
-      Live HorneroOS/config main verified by ls-remote on 2026-12-03;
-      tagged pkg/hornero-config-v0.13.2 (AUR hornero-config 0.13.2-1).
+      Live HorneroOS/config main verified on 2026-12-03;
+      tagged pkg/hornero-config-v0.14.0 (AUR hornero-config 0.14.0-1).
   plugins:
     repo: https://github.com/HorneroOS/plugins
     ref: main
-    sha: 2050be296136f17a2638b5f4999e18df2d8f0a0d
+    sha: 7579ab22133203d8209ee97cfe03825c32425a75
     status: pinned
-    subject: "fix(plugins): guard missing binaries in tailscale and containers polling (#127)"
+    subject: "feat(plugins): fix tailscale polling spam, enhance game-library & gaming-hud, and polish R1 guards (#128)"
     notes: >-
-      Live HorneroOS/plugins main verified by ls-remote on 2026-12-03
-      (37 official plugins).
+      Live HorneroOS/plugins main verified on 2026-12-03.
   horneroctl:
     repo: https://github.com/HorneroOS/hornero
     path: cli/
     status: local
     notes: >-
-      System CLI built from this repository at release time (currently
-      horneroctl-v0.2.10 on main at dd2ce672187b0d3aeebc916d5d1561da26f5e0d6,
-      about to be released as 0.2.11 once PR #533 merges with visual
-      personalities, horneroctl nest, welcome schema v2/preview-tx,
-      Chromatic leaf-symlink jailing, and labwc XML comment-skipping).
+      System CLI built from this repository at release time (about to be
+      released as horneroctl-v0.3.0 with Performance Platform, CachyOS 3-level
+      repo integration, SCX profiles, Secure Boot/TPM, and EAC Linux v2).
   greeter:
     repo: https://github.com/HorneroOS/greeter
     ref: main
-    sha: 6d389e8757610d556803b9972ff00945cf50b826
+    sha: ba7ac5f5a6eb93b7620d2fba9550a5bcaae85c4e
     status: pinned
-    subject: "feat(greeter): add visual personalities support for SDDM and greetd (#65)"
+    subject: "feat(greeter): polish SDDM/greetd layouts, reduced motion, and gaming session parity (#66)"
     notes: >-
-      Live HorneroOS/greeter main verified by ls-remote on 2026-12-02;
-      tagged pkg/hornero-greeter-v1.5.0 (AUR 1.5.0-1) and
-      pkg/hornero-greeter-greetd-v0.4.0 (AUR 0.4.0-1).
+      Live HorneroOS/greeter main verified on 2026-12-03.
   installer:
     repo: https://github.com/HorneroOS/installer
     ref: main
@@ -73,40 +68,40 @@ components:
     status: pinned
     subject: "chore(installer): sync installer lock and Calamares compositions with v0.2.1 pins (#142)"
     notes: >-
-      Live HorneroOS/installer main verified by ls-remote on
-      2026-12-02. No v0.2.1 ISO was built from this pin.
+      Live HorneroOS/installer main verified on 2026-12-03 (PR #143 syncs
+      installer lock immediately after hornero#535 merges).
   qa:
     repo: https://github.com/HorneroOS/qa
     ref: main
-    sha: 4a8a662df7abe06c9115ff324b30b257aad6afaa
+    sha: b650da17f042ffd0fd16cf9f0bf4030c35b80adf
     status: pinned
-    subject: "feat(qa): render real Visual Personalities dashboards in showcase captures (#120)"
+    subject: "feat(qa): add perf, EAC gaming, and hover stability acceptance gates (#121)"
     notes: >-
-      Live HorneroOS/qa main verified by ls-remote on 2026-12-03.
+      Live HorneroOS/qa main verified on 2026-12-03.
   docs:
     repo: https://github.com/HorneroOS/docs
     ref: main
-    sha: 733a097a60094f9c339bbf1e4b82ea64f29d8e86
+    sha: 12da167c339c495921e9e1ae0024d87a5e646b86
     status: pinned
-    subject: "docs(desktop): document visual personalities, hornero nests, and compositor support (#183)"
+    subject: "docs(performance): document performance platform, EAC Linux v2, benchmarks, and outreach drafts (#184)"
     notes: >-
-      Live HorneroOS/docs main verified by ls-remote on 2026-12-02.
+      Live HorneroOS/docs main verified on 2026-12-03.
   website:
     repo: https://github.com/HorneroOS/website
     ref: main
-    sha: fdbb5f16cbccd8ef4a203442a85eb898884a404a
+    sha: ad51f5ad4486a26e288c96ce41d7ca26e77c3719
     status: pinned
-    subject: "feat(website): add interactive PersonalityExplorer and real Shell 2.1 showcase captures (#320)"
+    subject: "feat(website): sync Performance Platform, EAC Linux v2, Epic/Fortnite & installer capabilities (#322)"
     notes: >-
-      Live HorneroOS/website main verified by ls-remote on 2026-12-03.
+      Live HorneroOS/website main verified on 2026-12-03.
   playground:
     repo: https://github.com/HorneroOS/playground
     ref: main
-    sha: a2610a4192ab573242b390f22e10c0d5794e3014
+    sha: bfcf93f407ab961bc5db3bc1f55b6b510d473d1d
     status: pinned
-    subject: "feat(playground): add nests profile catalog and align display/image profiles (#7)"
+    subject: "feat(playground): add competitive matrix, workstation benchmark harness, and colibri baseline (#8)"
     notes: >-
-      Live HorneroOS/playground main verified by ls-remote on 2026-12-02.
+      Live HorneroOS/playground main verified on 2026-12-03.
   iso:
     repo: https://github.com/HorneroOS/hornero
     path: releases/

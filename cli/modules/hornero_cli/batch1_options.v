@@ -80,7 +80,7 @@ pub fn parse_package_cmd(args []string) !PackageCmdOptions {
 		return error('missing subcommand.\nExample: horneroctl package check')
 	}
 	leaf := args[0]
-	if leaf !in ['check', 'updates', 'status', 'upgrade', 'deps', 'history'] {
+	if leaf !in ['check', 'updates', 'status', 'upgrade', 'repair', 'deps', 'history'] {
 		return error('unknown package subcommand: ${leaf}.\nRun: horneroctl package --help')
 	}
 	mut dry_run := false
@@ -125,8 +125,8 @@ pub fn parse_package_cmd(args []string) !PackageCmdOptions {
 	if leaf in ['check', 'updates', 'status'] && (yes || install || optional || compositor.len > 0) {
 		return error('package ${leaf} takes no --yes/--install/--optional/--compositor.\nExample: horneroctl package ${leaf} --dry-run')
 	}
-	if leaf == 'upgrade' && (install || optional || compositor.len > 0) {
-		return error('package upgrade takes no --install/--optional/--compositor.\nExample: horneroctl package upgrade --dry-run')
+	if leaf in ['upgrade', 'repair'] && (install || optional || compositor.len > 0) {
+		return error('package ${leaf} takes no --install/--optional/--compositor.\nExample: horneroctl package ${leaf} --dry-run')
 	}
 	if leaf == 'deps' && !install && yes {
 		return error('package deps check takes no --yes.\nExample: horneroctl package deps --optional')

@@ -117,3 +117,38 @@ fn test_ntsync_and_controller_hidraw_checks_are_non_fatal() {
 	assert hid_missing.ok && hid_missing.warn
 	assert hid_missing.detail.contains('steam-devices')
 }
+
+fn test_competitive_gaming_readiness_checks_distinguish_local_vs_upstream() {
+	sec := SecurityProbe{
+		is_uefi:                   true
+		secure_boot_enabled:       true
+		tpm2_present:              true
+		eac_kernel_installed:      true
+		running_kernel_pkgbase:    'linux-cachyos-eac'
+		eac_signed_boot_installed: true
+		eac_pe_sig_valid:          true
+	}
+	perf := PerfProbe{
+		active_profile:       'competitive-gaming'
+		sched_ext_supported:  true
+		active_scx_scheduler: 'scx_flash'
+	}
+	checks := gaming_competitive_readiness_checks(sec, perf)
+	names := checks.map(it.name)
+	for req in ['scx-scheduler', 'secure-boot', 'tpm2', 'luks-pcr7-recovery', 'eac-kernel-signature',
+		'upstream-eac-acceptance'] {
+		assert req in names
+	}
+	up := checks.filter(it.name == 'upstream-eac-acceptance')[0]
+	assert up.ok && up.warn
+	assert up.detail.contains('not upstream Epic Games')
+
+	// sbctl violation fails eac-kernel-signature.
+	bad_sec := SecurityProbe{
+		...sec
+		sbctl_autosign_files: ['/boot/vmlinuz-linux-cachyos-eac']
+	}
+	bad_checks := gaming_competitive_readiness_checks(bad_sec, perf)
+	sig := bad_checks.filter(it.name == 'eac-kernel-signature')[0]
+	assert !sig.ok
+}

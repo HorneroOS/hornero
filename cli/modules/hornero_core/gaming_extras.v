@@ -197,6 +197,105 @@ pub fn controller_hidraw_check(udev_rules_present bool, hidraw_count int) Doctor
 	}
 }
 
+pub fn nvidia_fbdev_check(nvidia_loaded bool, fbdev string) DoctorCheck {
+	name := 'nvidia-drm-fbdev'
+	if !nvidia_loaded {
+		return DoctorCheck{
+			name:   name
+			ok:     true
+			detail: 'not applicable: the NVIDIA kernel module is not loaded'
+		}
+	}
+	if fbdev.trim_space() == 'Y' {
+		return DoctorCheck{
+			name:   name
+			ok:     true
+			detail: 'nvidia_drm fbdev=Y'
+		}
+	}
+	return DoctorCheck{
+		name:   name
+		ok:     true
+		warn:   true
+		detail: 'nvidia_drm fbdev is not Y (read "${fbdev.trim_space()}"); set nvidia_drm.fbdev=1 on kernel cmdline for improved Wayland/hybrid presentation'
+	}
+}
+
+pub fn gaming_competitive_readiness_checks(sec SecurityProbe, perf PerfProbe) []DoctorCheck {
+	mut checks := []DoctorCheck{}
+	cls := classify_security_state(sec)
+	checks << DoctorCheck{
+		name:   'scx-scheduler'
+		ok:     true
+		warn:   !perf.sched_ext_supported || perf.active_scx_scheduler.len == 0
+		detail: if perf.active_scx_scheduler.len > 0 {
+			'active SCX scheduler: ${perf.active_scx_scheduler} (profile=${perf.active_profile})'
+		} else if perf.sched_ext_supported {
+			'sched_ext supported (native EEVDF active; switch via `horneroctl perf set gaming --yes`)'
+		} else {
+			'running kernel lacks /sys/kernel/sched_ext (native EEVDF active)'
+		}
+	}
+	checks << DoctorCheck{
+		name:   'secure-boot'
+		ok:     true
+		warn:   !sec.secure_boot_enabled
+		detail: if sec.secure_boot_enabled {
+			'Secure Boot enabled (UEFI=${sec.is_uefi})'
+		} else {
+			'Secure Boot disabled or SetupMode=${sec.setup_mode} (required only for competitive EAC Linux v2 titles)'
+		}
+	}
+	checks << DoctorCheck{
+		name:   'tpm2'
+		ok:     true
+		warn:   !sec.tpm2_present
+		detail: if sec.tpm2_present {
+			'TPM 2.0 device present (/dev/tpmrm0)'
+		} else {
+			'TPM 2.0 device not detected (required only for competitive EAC Linux v2 titles)'
+		}
+	}
+	checks << DoctorCheck{
+		name:   'luks-pcr7-recovery'
+		ok:     cls.luks_pcr7_safe
+		warn:   cls.luks_pcr7_safe && sec.luks_encrypted && !sec.luks_recovery_slot_ok
+		detail: if !sec.luks_encrypted {
+			'root not LUKS-encrypted (PCR 7 lockout check not applicable)'
+		} else if !cls.luks_pcr7_safe {
+			'LUKS2 TPM2 PCR 7 binding without verified recovery slot; enroll recovery key before Secure Boot changes'
+		} else if !sec.luks_recovery_slot_ok {
+			'LUKS keyslots unverified unprivileged (run with sudo or check `cryptsetup luksDump` recovery slot before Secure Boot changes)'
+		} else {
+			'LUKS encryption recovery slot verified safe'
+		}
+	}
+	eac_ok := !cls.sbctl_violation && (!sec.eac_signed_boot_installed || sec.eac_pe_sig_valid)
+	checks << DoctorCheck{
+		name:   'eac-kernel-signature'
+		ok:     eac_ok
+		warn:   eac_ok && (!sec.eac_kernel_installed || sec.running_kernel_pkgbase != 'linux-cachyos-eac')
+		detail: if cls.sbctl_violation {
+			'FAIL: EAC artifact found in sbctl auto-sign database (strict no-resign policy violated)'
+		} else if sec.running_kernel_pkgbase == 'linux-cachyos-eac' && sec.eac_signed_boot_installed {
+			'running upstream-signed linux-cachyos-eac with systemd-boot-cachyos-signed (no sbctl re-signing)'
+		} else {
+			'standard kernel active (${if sec.running_kernel_pkgbase.len > 0 {
+				sec.running_kernel_pkgbase
+			} else {
+				'unknown'
+			}}); competitive EAC Linux v2 requires upstream-signed linux-cachyos-eac'
+		}
+	}
+	checks << DoctorCheck{
+		name:   'upstream-eac-acceptance'
+		ok:     true
+		warn:   true
+		detail: 'local readiness is not upstream Epic Games / Easy Anti-Cheat server-side Linux v2 allowlisting (depends on publisher & Epic acceptance)'
+	}
+	return checks
+}
+
 pub fn gaming_probe_checks(sel GamingSelection) []DoctorCheck {
 	mut checks := []DoctorCheck{}
 	mut map_count := 0
@@ -206,7 +305,9 @@ pub fn gaming_probe_checks(sel GamingSelection) []DoctorCheck {
 	checks << map_count_check(map_count)
 	nvidia := os.is_dir('/sys/module/nvidia')
 	modeset := os.read_file('/sys/module/nvidia_drm/parameters/modeset') or { '' }
+	fbdev := os.read_file('/sys/module/nvidia_drm/parameters/fbdev') or { '' }
 	checks << nvidia_modeset_check(nvidia, modeset)
+	checks << nvidia_fbdev_check(nvidia, fbdev)
 	checks << lib32_driver_check(nvidia, first_existing(['/usr/lib32/libGLX_nvidia.so.0']).len > 0)
 	home := os.home_dir()
 	steam_root := os.join_path(home, '.local', 'share', 'Steam')
@@ -248,6 +349,7 @@ pub fn gaming_probe_checks(sel GamingSelection) []DoctorCheck {
 		}
 	}
 	checks << controller_hidraw_check(steam_udev.len > 0, hidraw_count)
+	checks << gaming_competitive_readiness_checks(probe_security_state(), probe_perf_state())
 	return checks
 }
 

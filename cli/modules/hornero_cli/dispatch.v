@@ -23,8 +23,8 @@ import os
 const known_commands = ['version', 'doctor', 'compositor', 'shell', 'appearance', 'config', 'package',
 	'update', 'backup', 'power', 'lock', 'hypr', 'displays', 'plugin', 'hardware', 'audio', 'completion',
 	'welcome', 'mode', 'wallpaper', 'capture', 'apps', 'store', 'system', 'assistant', 'studio',
-	'gaming', 'bluetooth', 'recovery', 'agent', 'github', 'profile', 'nest', 'playground', 'presenter',
-	'help']
+	'gaming', 'bluetooth', 'recovery', 'kernel', 'repo', 'perf', 'security', 'boot', 'agent', 'github',
+	'profile', 'nest', 'playground', 'presenter', 'help']
 
 // dispatch is the testable entry point: it returns the process exit code and
 // never calls exit() itself. cmd/agent entry maps the return to exit(code).
@@ -180,6 +180,21 @@ pub fn dispatch(args []string) int {
 		}
 		'recovery' {
 			run_recovery(rest[1..], mode)
+		}
+		'kernel' {
+			run_kernel(rest[1..], mode)
+		}
+		'repo' {
+			run_repo(rest[1..], mode)
+		}
+		'perf' {
+			run_perf(rest[1..], mode)
+		}
+		'security' {
+			run_security(rest[1..], mode)
+		}
+		'boot' {
+			run_boot(rest[1..], mode)
 		}
 		'assistant' {
 			run_assistant(rest[1..], mode)
@@ -2091,6 +2106,12 @@ fn run_package(args []string, mode hornero_core.RenderMode) int {
 			yes:     opts.yes
 		}), mode)
 	}
+	if opts.leaf == 'repair' {
+		return render(hornero_core.package_repair_report(hornero_core.PackageUpgradeOptions{
+			dry_run: opts.dry_run
+			yes:     opts.yes
+		}), mode)
+	}
 	if opts.leaf == 'deps' {
 		deps := hornero_core.PackageDepsOptions{
 			optional:   opts.optional
@@ -3213,5 +3234,102 @@ fn run_nest(args []string, mode hornero_core.RenderMode) int {
 				yes:     opts.yes
 			}), mode)
 		}
+	}
+}
+
+fn run_kernel(args []string, mode hornero_core.RenderMode) int {
+	if args.len >= 2 && wants_help(args) {
+		nested := command_help('kernel ' + args[0])
+		if nested.len > 0 {
+			print_human(nested)
+			return 0
+		}
+	}
+	opts := parse_kernel_cmd(args) or {
+		return render_error(hornero_core.err_usage('kernel.usage', err.msg()), mode)
+	}
+	return match opts.action {
+		'list' { render(hornero_core.kernel_list_report(), mode) }
+		'status' { render(hornero_core.kernel_status_report(), mode) }
+		'recommend' { render(hornero_core.kernel_recommend_report(opts.mode), mode) }
+		'plan' { render(hornero_core.kernel_plan_report(opts), mode) }
+		'install' { render(hornero_core.kernel_install_report(opts), mode) }
+		'switch' { render(hornero_core.kernel_switch_report(opts), mode) }
+		'remove' { render(hornero_core.kernel_remove_report(opts), mode) }
+		else { render(hornero_core.kernel_migrate_report(opts), mode) }
+	}
+}
+
+fn run_repo(args []string, mode hornero_core.RenderMode) int {
+	if args.len >= 2 && wants_help(args) {
+		nested := command_help('repo ' + args[0])
+		if nested.len > 0 {
+			print_human(nested)
+			return 0
+		}
+	}
+	opts := parse_repo_cmd(args) or {
+		return render_error(hornero_core.err_usage('repo.usage', err.msg()), mode)
+	}
+	return match opts.action {
+		'status' { render(hornero_core.repo_status_report(), mode) }
+		'plan' { render(hornero_core.repo_plan_report(opts), mode) }
+		'apply' { render(hornero_core.repo_apply_report(opts), mode) }
+		else { render(hornero_core.repo_remove_provider_report(opts), mode) }
+	}
+}
+
+fn run_perf(args []string, mode hornero_core.RenderMode) int {
+	if args.len >= 2 && wants_help(args) {
+		nested := command_help('perf ' + args[0])
+		if nested.len > 0 {
+			print_human(nested)
+			return 0
+		}
+	}
+	opts := parse_perf_cmd(args) or {
+		return render_error(hornero_core.err_usage('perf.usage', err.msg()), mode)
+	}
+	return match opts.action {
+		'status' { render(hornero_core.perf_status_report(), mode) }
+		'list' { render(hornero_core.perf_list_report(), mode) }
+		'set' { render(hornero_core.perf_set_report(opts), mode) }
+		else { render(hornero_core.perf_scheduler_report(opts), mode) }
+	}
+}
+
+fn run_security(args []string, mode hornero_core.RenderMode) int {
+	if args.len >= 2 && wants_help(args) {
+		nested := command_help('security ' + args[0])
+		if nested.len > 0 {
+			print_human(nested)
+			return 0
+		}
+	}
+	opts := parse_security_cmd(args) or {
+		return render_error(hornero_core.err_usage('security.usage', err.msg()), mode)
+	}
+	return match opts.action {
+		'status', 'probe' { render(hornero_core.security_status_report(), mode) }
+		'eac-check' { render(hornero_core.security_eac_check_report(), mode) }
+		else { render(hornero_core.security_plan_report(opts), mode) }
+	}
+}
+
+fn run_boot(args []string, mode hornero_core.RenderMode) int {
+	if args.len >= 2 && wants_help(args) {
+		nested := command_help('boot ' + args[0])
+		if nested.len > 0 {
+			print_human(nested)
+			return 0
+		}
+	}
+	opts := parse_boot_cmd(args) or {
+		return render_error(hornero_core.err_usage('boot.usage', err.msg()), mode)
+	}
+	return match opts.action {
+		'status' { render(hornero_core.boot_status_report(), mode) }
+		'entries' { render(hornero_core.boot_entries_report(), mode) }
+		else { render(hornero_core.boot_eac_plan_report(opts), mode) }
 	}
 }

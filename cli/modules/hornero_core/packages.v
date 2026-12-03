@@ -470,6 +470,7 @@ pub fn package_status_report(opts PackageCheckOptions) CommandResult {
 	data['system_pending_count'] = system_pending.len.str()
 	data['snapshot_backend'] = snapshot_backend_name
 	data['snapshot_status'] = snapshot_unavailable_status
+	data['rollback_mode'] = recovery_rollback_mode(recovery_probe())
 	needs_reboot, reboot_reason := reboot_required()
 	data['reboot_required'] = needs_reboot.str()
 	if needs_reboot {

@@ -15,13 +15,17 @@ import os
 // install.
 pub struct RecoveryProbe {
 pub mut:
-	backend             string
-	root_fstype         string
-	snapshots_mounted   bool
-	snapper_bin         string
-	snapper_config      bool
-	timeline_timer_unit bool
-	cleanup_timer_unit  bool
+	backend                 string
+	root_fstype             string
+	snapshots_mounted       bool
+	snapper_bin             string
+	snapper_config          bool
+	timeline_timer_unit     bool
+	cleanup_timer_unit      bool
+	bootloader              string
+	snap_pac_present        bool
+	grub_btrfs_present      bool
+	fallback_kernel_present bool
 }
 
 // parse_mounts extracts the root filesystem type and whether the
@@ -54,17 +58,46 @@ pub fn resolve_snapper_bin() string {
 	return find_on_path('snapper')
 }
 
+// recovery_rollback_mode classifies snapshot/boot rollback readiness cleanly
+// across GRUB (`grub-btrfs`), systemd-boot (`snapper` + retained fallback Arch
+// kernel), or degraded layouts.
+pub fn recovery_rollback_mode(probe RecoveryProbe) string {
+	if probe.backend == 'none' || probe.backend.len == 0 || probe.root_fstype != 'btrfs'
+		|| !probe.snapshots_mounted || !probe.snapper_config {
+		return 'degraded'
+	}
+	if probe.bootloader == 'grub' && probe.grub_btrfs_present {
+		return 'grub-btrfs'
+	}
+	if probe.bootloader == 'systemd-boot' {
+		return 'snapper-systemd-boot'
+	}
+	return 'snapper-ready'
+}
+
 fn recovery_probe() RecoveryProbe {
 	mounts := os.read_file('/proc/mounts') or { '' }
 	fstype, store := parse_mounts(mounts)
+	boot_dir := os.getenv_opt('HORNERO_BOOT_DIR') or { '/boot' }
+	bootloader := detect_bootloader_kind(boot_dir)
+	snap_pac := os.is_file('/usr/share/libalpm/hooks/05-snap-pac-pre.hook')
+		|| os.is_file('/usr/share/libalpm/hooks/00-snapper-pre.hook')
+	grub_btrfs := find_on_path('grub-btrfsd').len > 0
+		|| os.is_file('/usr/lib/systemd/system/grub-btrfsd.service')
+	boot_ls := os.ls(boot_dir) or { []string{} }
+	mod_ls := os.ls(resolve_modules_root()) or { []string{} }
 	return RecoveryProbe{
-		backend:             snapshot_backend_name
-		root_fstype:         fstype
-		snapshots_mounted:   store
-		snapper_bin:         resolve_snapper_bin()
-		snapper_config:      os.is_file('/etc/snapper/configs/root')
-		timeline_timer_unit: os.is_file('/usr/lib/systemd/system/snapper-timeline.timer')
-		cleanup_timer_unit:  os.is_file('/usr/lib/systemd/system/snapper-cleanup.timer')
+		backend:                 snapshot_backend_name
+		root_fstype:             fstype
+		snapshots_mounted:       store
+		snapper_bin:             resolve_snapper_bin()
+		snapper_config:          os.is_file('/etc/snapper/configs/root')
+		timeline_timer_unit:     os.is_file('/usr/lib/systemd/system/snapper-timeline.timer')
+		cleanup_timer_unit:      os.is_file('/usr/lib/systemd/system/snapper-cleanup.timer')
+		bootloader:              bootloader
+		snap_pac_present:        snap_pac
+		grub_btrfs_present:      grub_btrfs
+		fallback_kernel_present: lts_fallback_from_names(boot_ls, mod_ls)
 	}
 }
 
@@ -131,6 +164,21 @@ pub fn recovery_doctor_checks(probe RecoveryProbe) []DoctorCheck {
 			'snapper timer units missing (timeline: ${probe.timeline_timer_unit}, cleanup: ${probe.cleanup_timer_unit}); bounded retention would not run'
 		}
 	}
+	if probe.bootloader.len > 0 {
+		rb_mode := recovery_rollback_mode(probe)
+		mut rb_detail := 'rollback mode=${rb_mode} (bootloader=${probe.bootloader}, snap-pac=${probe.snap_pac_present}, fallback_kernel=${probe.fallback_kernel_present})'
+		if probe.bootloader == 'systemd-boot' {
+			rb_detail += '; grub-btrfs does not apply to systemd-boot — rely on snapper pre/post checkpoints plus a retained Arch fallback kernel entry'
+		} else if probe.bootloader == 'grub' && !probe.grub_btrfs_present {
+			rb_detail += '; install grub-btrfs for GRUB snapshot boot menu entries'
+		}
+		checks << DoctorCheck{
+			name:   'rollback-bootloader-path'
+			ok:     true
+			warn:   rb_mode == 'degraded'
+			detail: rb_detail
+		}
+	}
 	return checks
 }
 
@@ -140,16 +188,32 @@ pub fn recovery_doctor_result_from(probe RecoveryProbe) CommandResult {
 	mut failed := 0
 	mut data := map[string]string{}
 	for c in checks {
-		mark := if c.ok { 'ok' } else { 'FAIL' }
+		mark := if !c.ok {
+			'FAIL'
+		} else if c.warn {
+			'warn'
+		} else {
+			'ok'
+		}
 		if !c.ok {
 			failed++
 		}
 		lines << '${mark}  ${c.name}: ${redact_secrets(c.detail)}'
-		data[c.name] = if c.ok { 'ok' } else { 'fail' }
+		data[c.name] = if !c.ok {
+			'fail'
+		} else if c.warn {
+			'warn'
+		} else {
+			'ok'
+		}
 	}
 	data['snapshot_backend'] = probe.backend
 	data['root_fstype'] = probe.root_fstype
 	data['snapshots_store'] = if probe.snapshots_mounted { 'mounted' } else { 'absent' }
+	data['rollback_mode'] = recovery_rollback_mode(probe)
+	if probe.bootloader.len > 0 {
+		data['bootloader'] = probe.bootloader
+	}
 	if failed == 0 {
 		lines << 'recovery doctor: all ${checks.len} checks passed'
 	} else {

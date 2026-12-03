@@ -351,3 +351,37 @@ def test_studio_composition_includes_rtkit_and_gaming_includes_proton_essentials
     assert gaming["packageProvenance"]["protontricks"]["source"] == "arch-extra"
     assert gaming["packageProvenance"]["lib32-gst-plugins-base"]["source"] == "aur"
     assert gaming["packageProvenance"]["lib32-gst-plugins-base"]["installMethod"] == "manual"
+
+
+def test_gaming_edition_exposes_performance_profiles_without_new_editions():
+    catalogue = resolver.load_catalogue()
+    gaming = catalogue["editions"]["gaming"]
+    assert gaming["defaultPerformanceProfile"] == "gaming"
+    assert gaming["recommendedPerformanceProfiles"] == ["gaming", "competitive-gaming"]
+    assert "epic-games-launcher" in catalogue["gamingApplications"]
+    assert "fortnite" in catalogue["gamingApplications"]
+
+
+def test_desktop_and_hyprland_own_runtime_deps_without_auto_cpufreq():
+    catalogue = resolver.load_catalogue()
+    desktop_pkgs = set(resolver.resolve_edition(catalogue, "desktop")["packages"])
+    expected = {
+        "hyprlock",
+        "hypridle",
+        "xdg-desktop-portal-hyprland",
+        "grim",
+        "slurp",
+        "wl-clipboard",
+        "cliphist",
+        "brightnessctl",
+        "pamixer",
+        "playerctl",
+        "fastfetch",
+        "btop",
+        "cava",
+        "qt6ct",
+    }
+    assert expected <= desktop_pkgs
+    for edition in catalogue["editions"]:
+        pkgs = set(resolver.resolve_edition(catalogue, edition)["packages"])
+        assert "auto-cpufreq" not in pkgs, edition

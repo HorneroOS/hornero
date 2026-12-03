@@ -2,7 +2,7 @@
   "apiVersion": "hornero.os/v1",
   "kind": "ApplicationCatalog",
   "schemaVersion": 1,
-  "verifiedAt": "2026-11-28",
+  "verifiedAt": "2026-12-03",
   "categories": [
     {
       "id": "ai-assistants",
@@ -225,7 +225,9 @@
         "mangohud",
         "gamescope",
         "protonup-qt",
-        "retroarch"
+        "retroarch",
+        "epic-games-launcher",
+        "fortnite"
       ]
     },
     {
@@ -486,7 +488,9 @@
         "retroarch"
       ],
       "proprietaryOptIn": [
-        "steam"
+        "steam",
+        "epic-games-launcher",
+        "fortnite"
       ]
     },
     {
@@ -20208,6 +20212,159 @@
       "known_limitations": "",
       "last_verified": "2026-11-28",
       "deprecated": false
+    },
+    {
+      "id": "epic-games-launcher",
+      "name": "Epic Games Launcher",
+      "aliases": [
+        "epic-games",
+        "egs"
+      ],
+      "summary": "Official Epic Games storefront and launcher (proprietary guided setup)",
+      "summary_es": "Tienda y lanzador oficial de Epic Games (instalación guiada propietaria).",
+      "description": "Official Epic Games Store client for managing Epic library titles and Easy Anti-Cheat Linux v2 games. Requires explicit proprietary consent and an Epic Games account; HorneroOS never bypasses Epic authentication or overrides Epic-supported Proton runtimes.",
+      "description_es": "Cliente oficial de Epic Games Store para gestionar títulos de Epic y juegos con Easy Anti-Cheat Linux v2. Requiere consentimiento propietario explícito y una cuenta de Epic Games; HorneroOS nunca omite la autenticación de Epic ni fuerza un runtime de Proton distinto al soportado.",
+      "category": "gaming",
+      "tags": [
+        "gaming",
+        "launcher",
+        "proprietary",
+        "epic-games"
+      ],
+      "collections": [
+        "ready-to-game"
+      ],
+      "profiles": [
+        "gaming"
+      ],
+      "featured": false,
+      "priority": 60,
+      "publisher": "Epic Games, Inc.",
+      "homepage": "https://launcher.epicgames.com/",
+      "repository": "",
+      "support_url": "https://www.epicgames.com/help/",
+      "icon": "epic-games-launcher",
+      "license": "LicenseRef-Epic-EULA",
+      "is_open_source": false,
+      "pricing": "free",
+      "requires_account": true,
+      "architectures": [
+        "x86_64"
+      ],
+      "wayland_support": "xwayland",
+      "gpu_requirement": "recommended",
+      "hardware_notes": "Supports Vulkan-capable GPUs; NVIDIA requires nvidia-open with nvidia-drm.modeset=1.",
+      "stability": "stable",
+      "status": "guided_setup_required",
+      "recommended_source": "guided",
+      "sources": [
+        {
+          "backend": "guided",
+          "provenance": "vendor_official",
+          "package_id": "epic-games-launcher-guided",
+          "remote": "https://launcher.epicgames.com/",
+          "verified": true,
+          "maintainer": "Epic Games, Inc.",
+          "signature_available": true,
+          "update_mechanism": "Epic Games Launcher self-update",
+          "scope": "user",
+          "sandboxed": false,
+          "recommended_reason": "Guided setup for the official Epic Games Launcher with explicit proprietary consent; preserves Epic authentication and supported Proton runtime.",
+          "recommended_reason_es": "Configuración guiada para el lanzador oficial de Epic Games con consentimiento propietario explícito; preserva la autenticación de Epic y el runtime Proton soportado."
+        }
+      ],
+      "permissions_note": "User-space launcher setup; requires an Epic Games account and acceptance of Epic Games Terms of Service.",
+      "known_limitations": "Windows storefront client running under compatibility runtime; HorneroOS does not bundle proprietary binaries or bypass authentication.",
+      "last_verified": "2026-12-03",
+      "deprecated": false,
+      "launcher_managed": false,
+      "proprietary_consent": {
+        "required": true,
+        "terms_url": "https://www.epicgames.com/site/en-US/tos",
+        "summary": "Proprietary software distributed by Epic Games, Inc. Requires an Epic Games account and acceptance of Epic Games Terms of Service.",
+        "summary_es": "Software propietario distribuido por Epic Games, Inc. Requiere una cuenta de Epic Games y aceptar los Términos de Servicio de Epic Games."
+      }
+    },
+    {
+      "id": "fortnite",
+      "name": "Fortnite",
+      "aliases": [
+        "fortnite-eac"
+      ],
+      "summary": "Competitive battle royale title managed through Epic Games Launcher (EAC Linux v2)",
+      "summary_es": "Título competitivo gestionado mediante Epic Games Launcher (EAC Linux v2).",
+      "description": "Launcher-managed competitive title distributed by Epic Games. Requires Epic Games Launcher, an Epic Games account, proprietary consent, and upstream Easy Anti-Cheat Linux v2 readiness (upstream-signed kernel, Secure Boot, TPM 2.0, and server-side EAC acceptance).",
+      "description_es": "Título competitivo gestionado por lanzador y distribuido por Epic Games. Requiere Epic Games Launcher, cuenta de Epic Games, consentimiento propietario y preparación de Easy Anti-Cheat Linux v2 (kernel firmado de origen, Secure Boot, TPM 2.0 y aceptación de EAC del lado del servidor).",
+      "category": "gaming",
+      "tags": [
+        "gaming",
+        "competitive",
+        "eac",
+        "proprietary",
+        "launcher-managed"
+      ],
+      "collections": [
+        "ready-to-game"
+      ],
+      "profiles": [
+        "gaming"
+      ],
+      "featured": false,
+      "priority": 65,
+      "publisher": "Epic Games, Inc.",
+      "homepage": "https://www.fortnite.com/",
+      "repository": "",
+      "support_url": "https://www.easy.ac/support/articles",
+      "icon": "fortnite",
+      "license": "LicenseRef-Epic-EULA",
+      "is_open_source": false,
+      "pricing": "freemium",
+      "requires_account": true,
+      "architectures": [
+        "x86_64"
+      ],
+      "wayland_support": "xwayland",
+      "gpu_requirement": "required",
+      "hardware_notes": "Requires Vulkan GPU, Secure Boot with upstream-signed EAC kernel (linux-cachyos-eac + systemd-boot-cachyos-signed), and TPM 2.0 for competitive EAC Linux v2.",
+      "stability": "preview",
+      "status": "guided_setup_required",
+      "recommended_source": "guided",
+      "sources": [
+        {
+          "backend": "guided",
+          "provenance": "vendor_official",
+          "package_id": "fortnite-epic-launcher",
+          "remote": "https://launcher.epicgames.com/",
+          "verified": true,
+          "maintainer": "Epic Games, Inc.",
+          "signature_available": true,
+          "update_mechanism": "Managed inside Epic Games Launcher",
+          "scope": "user",
+          "sandboxed": false,
+          "recommended_reason": "Launcher-managed via Epic Games Launcher; uses Epic-supported Proton and Easy Anti-Cheat Linux v2 without overlay injection or forced runtime overrides.",
+          "recommended_reason_es": "Gestionado mediante Epic Games Launcher; utiliza Proton soportado por Epic y Easy Anti-Cheat Linux v2 sin inyección de overlays ni reemplazo forzado de runtime."
+        }
+      ],
+      "permissions_note": "Requires Epic Games Launcher, Epic account sign-in, and read-only local EAC/Secure Boot readiness checks. Local readiness never guarantees upstream server-side EAC acceptance.",
+      "known_limitations": "Requires upstream Epic/EAC server-side Linux v2 allowlisting and intact upstream PE/module signatures (never re-signed with sbctl).",
+      "last_verified": "2026-12-03",
+      "deprecated": false,
+      "launcher_managed": true,
+      "requires_launcher": "epic-games-launcher",
+      "anti_cheat": {
+        "provider": "Easy Anti-Cheat",
+        "linux_support": "proton-eac-v2",
+        "requires_secure_boot": true,
+        "requires_signed_kernel": true,
+        "notes": "Easy Anti-Cheat Linux v2 requires an upstream-signed EAC kernel (linux-cachyos-eac), signed systemd-boot-cachyos-signed, Secure Boot, TPM 2.0, zero overlay injection, and upstream Epic server acceptance.",
+        "notes_es": "Easy Anti-Cheat Linux v2 requiere un kernel EAC firmado de origen (linux-cachyos-eac), systemd-boot-cachyos-signed firmado, Secure Boot, TPM 2.0, cero inyección de overlays y aceptación del servidor de Epic."
+      },
+      "proprietary_consent": {
+        "required": true,
+        "terms_url": "https://www.epicgames.com/site/en-US/tos",
+        "summary": "Proprietary title by Epic Games, Inc. Requires Epic Games account, Epic Games Terms of Service acceptance, and compliance with Easy Anti-Cheat policies.",
+        "summary_es": "Título propietario de Epic Games, Inc. Requiere cuenta de Epic Games, aceptación de los Términos de Servicio de Epic Games y cumplimiento de las políticas de Easy Anti-Cheat."
+      }
     }
   ]
 }

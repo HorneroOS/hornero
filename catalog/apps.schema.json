@@ -171,7 +171,36 @@
           "permissions_note": { "type": "string" },
           "known_limitations": { "type": "string" },
           "last_verified": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
-          "deprecated": { "type": "boolean" }
+          "deprecated": { "type": "boolean" },
+          "launcher_managed": { "type": "boolean" },
+          "requires_launcher": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$" },
+          "anti_cheat": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["provider", "linux_support", "notes"],
+            "properties": {
+              "provider": { "type": "string", "minLength": 1 },
+              "linux_support": {
+                "type": "string",
+                "enum": ["native", "proton-eac-v2", "unsupported", "unknown"]
+              },
+              "requires_secure_boot": { "type": "boolean" },
+              "requires_signed_kernel": { "type": "boolean" },
+              "notes": { "type": "string", "minLength": 1 },
+              "notes_es": { "type": "string", "minLength": 1 }
+            }
+          },
+          "proprietary_consent": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["required", "terms_url", "summary", "summary_es"],
+            "properties": {
+              "required": { "type": "boolean" },
+              "terms_url": { "type": "string", "minLength": 1 },
+              "summary": { "type": "string", "minLength": 1 },
+              "summary_es": { "type": "string", "minLength": 1 }
+            }
+          }
         }
       }
     }
