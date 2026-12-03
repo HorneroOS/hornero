@@ -152,6 +152,14 @@ pub fn resolve_perf_state_file() string {
 	return os.join_path(resolve_paths().state_dir, 'hornero', 'perf-profile')
 }
 
+pub fn resolve_default_perf_profile_file() string {
+	env := os.getenv('HORNERO_DEFAULT_PERF_PROFILE_FILE')
+	if env.len > 0 {
+		return env
+	}
+	return '/etc/hornero/default-perf-profile'
+}
+
 pub fn resolve_scxctl_bin() string {
 	env := os.getenv('HORNERO_SCXCTL_BIN')
 	if env.len > 0 {
@@ -174,6 +182,8 @@ pub:
 	active_conflicts     []string
 	active_scx_units     []string
 	installed_edition    string
+	reboot_required      bool
+	reboot_reason        string
 }
 
 pub struct PerfOptions {
@@ -201,10 +211,21 @@ fn systemd_unit_is_active(systemctl_bin string, unit string) bool {
 pub fn probe_perf_state() PerfProbe {
 	state_path := resolve_perf_state_file()
 	mut active_prof := 'balanced'
+	mut found_user_state := false
 	if os.is_file(state_path) {
 		raw := (os.read_file(state_path) or { '' }).trim_space()
 		if raw in perf_profile_ids {
 			active_prof = raw
+			found_user_state = true
+		}
+	}
+	if !found_user_state {
+		default_path := resolve_default_perf_profile_file()
+		if os.is_file(default_path) {
+			raw := (os.read_file(default_path) or { '' }).trim_space()
+			if raw in perf_profile_ids {
+				active_prof = raw
+			}
 		}
 	}
 	sched_ext_dir := os.getenv_opt('HORNERO_SCHED_EXT_DIR') or { '/sys/kernel/sched_ext' }
@@ -258,6 +279,7 @@ pub fn probe_perf_state() PerfProbe {
 		}
 	}
 	sys_prof := system_profile_result()
+	needs_reboot, reboot_why := reboot_required()
 
 	return PerfProbe{
 		active_profile:       active_prof
@@ -272,6 +294,8 @@ pub fn probe_perf_state() PerfProbe {
 		active_conflicts:     conflicts
 		active_scx_units:     scx_units
 		installed_edition:    sys_prof.data['edition']
+		reboot_required:      needs_reboot
+		reboot_reason:        reboot_why
 	}
 }
 
@@ -298,6 +322,19 @@ pub fn perf_status_report_from(p PerfProbe) CommandResult {
 	if 'scx.service' in p.active_scx_units && 'scx_loader.service' in p.active_scx_units {
 		conflict_issues << 'scx.service + scx_loader.service both active'
 	}
+	spec := find_perf_profile(p.active_profile) or { perf_profile_catalog()[0] }
+	mut reasons := []string{}
+	if p.reboot_required && p.reboot_reason.len > 0 {
+		reasons << p.reboot_reason
+	}
+	if spec.scx_scheduler.len > 0 && !p.sched_ext_supported {
+		reasons << 'running kernel lacks /sys/kernel/sched_ext; boot a sched_ext-capable kernel to activate ${spec.scx_scheduler}'
+	}
+	if spec.requires_eac_kernel && p.running_pkgbase != 'linux-cachyos-eac' {
+		reasons << 'competitive-gaming EAC readiness requires booting linux-cachyos-eac'
+	}
+	needs_reboot := p.reboot_required || reasons.len > 0
+	reboot_reason := reasons.join('; ')
 	sched_label := if p.active_scx_scheduler.len > 0 {
 		p.active_scx_scheduler
 	} else {
@@ -307,10 +344,15 @@ pub fn perf_status_report_from(p PerfProbe) CommandResult {
 		'profile: ${p.active_profile}',
 		'scheduler: ${sched_label} (sched_ext=${p.sched_ext_state})',
 		'power_profile: ${p.power_profile}',
+		'systemd_slice: ${spec.systemd_slice}',
 		'running_kernel: ${if p.running_kernel.len > 0 { p.running_kernel } else { 'unknown' }}',
+		'reboot_required: ${needs_reboot}',
 		'conflicts: ${if conflict_issues.len > 0 { conflict_issues.join(', ') } else { 'none' }}',
 		'fallback: horneroctl perf scheduler disable --yes (restores native EEVDF)',
 	]
+	if reboot_reason.len > 0 {
+		lines << 'reboot_reason: ${reboot_reason}'
+	}
 	return ok_result('perf status', lines.join('\n'), {
 		'active_profile':       p.active_profile
 		'sched_ext_supported':  p.sched_ext_supported.str()
@@ -318,8 +360,11 @@ pub fn perf_status_report_from(p PerfProbe) CommandResult {
 		'active_scx_scheduler': p.active_scx_scheduler
 		'effective_scheduler':  sched_label
 		'power_profile':        p.power_profile
+		'systemd_slice':        spec.systemd_slice
 		'running_kernel':       p.running_kernel
 		'running_pkgbase':      p.running_pkgbase
+		'reboot_required':      needs_reboot.str()
+		'reboot_reason':        reboot_reason
 		'conflicts':            conflict_issues.join(',')
 		'scx_units':            p.active_scx_units.join(',')
 		'exclusivity_ok':       (conflict_issues.len == 0).str()

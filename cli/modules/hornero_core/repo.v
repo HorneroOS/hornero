@@ -12,11 +12,13 @@ import x.json2
 // Invariants:
 // - SigLevel MUST stay Required DatabaseOptional (or stricter Required DatabaseRequired).
 // - TrustAll / Never are forbidden and fail closed.
-// - cachyos-keyring bootstrap uses pinned PGP key F3B607488DB35A47 + SHA256 verification.
+// - cachyos-keyring bootstrap uses pinned PGP key F3B607488DB35A47
+//   (full 40-char fingerprint 882DCFE48E2051D48E2562ABF3B607488DB35A47) + SHA256 verification.
 // - Third-party repos like [chaotic-aur] are checked for package overlap and precedence.
 // - Never performs partial upgrades (-Sy <pkg> without u); always plans full `pacman -Syu`.
 
 pub const cachyos_signing_key_id = 'F3B607488DB35A47'
+pub const cachyos_master_fingerprint = '882DCFE48E2051D48E2562ABF3B607488DB35A47'
 pub const cachyos_keyring_pkg = 'cachyos-keyring'
 pub const cachyos_mirrorlist_pkg = 'cachyos-mirrorlist'
 pub const cachyos_dropin_path = '/etc/pacman.d/hornero-cachyos.conf'
@@ -109,6 +111,114 @@ fn resolve_cachyos_dropin_path() string {
 		return env
 	}
 	return cachyos_dropin_path
+}
+
+fn resolve_cachyos_mirrorlist_path() string {
+	env := os.getenv('HORNERO_CACHYOS_MIRRORLIST')
+	if env.len > 0 {
+		return env
+	}
+	return '/etc/pacman.d/cachyos-mirrorlist'
+}
+
+pub fn verify_gpg_fingerprint_output(raw string, expected_fp string) bool {
+	norm := raw.replace(' ', '').replace('\t', '').replace('\r', '').replace('\n', '').replace(':', '').to_upper()
+	want := expected_fp.replace(' ', '').to_upper()
+	return want.len == 40 && norm.contains(want)
+}
+
+pub fn verify_cachyos_keyring_sha256(pkg_path string, expected_hex string) !bool {
+	return verify_file_sha256(pkg_path, expected_hex)
+}
+
+pub fn build_cachyos_dropin_content(level string, repo_name string, sig_level string, mirrorlist_path string) string {
+	if level == 'level3' {
+		mut stanzas := []string{}
+		if repo_name == 'cachyos-v3' || repo_name == 'cachyos-v4' || repo_name == 'cachyos-znver4' {
+			tier := repo_name.all_after('cachyos-')
+			stanzas << '[${repo_name}]\nSigLevel = ${sig_level}\nInclude = ${mirrorlist_path}'
+			stanzas << '[cachyos-core-${tier}]\nSigLevel = ${sig_level}\nInclude = ${mirrorlist_path}'
+			stanzas << '[cachyos-extra-${tier}]\nSigLevel = ${sig_level}\nInclude = ${mirrorlist_path}'
+		}
+		stanzas << '[cachyos]\nSigLevel = ${sig_level}\nInclude = ${mirrorlist_path}'
+		return '# HorneroOS CachyOS Level 3 (experimental optimized userspace)\n' + stanzas.join('\n\n') + '\n'
+	}
+	return '# HorneroOS CachyOS ${level} integration (placed below Arch [core]/[extra]/[multilib])\n[cachyos]\nSigLevel = ${sig_level}\nInclude = ${mirrorlist_path}\n'
+}
+
+pub fn render_pacman_conf_without_cachyos(conf_raw string, dropin_path string) string {
+	mut out := []string{}
+	mut skipping_cachy_section := false
+	for raw_line in conf_raw.split_into_lines() {
+		trimmed := raw_line.trim_space()
+		if trimmed.starts_with('[') && trimmed.ends_with(']') {
+			sec := trimmed[1..trimmed.len - 1].trim_space()
+			if sec.starts_with('cachyos') {
+				skipping_cachy_section = true
+				continue
+			}
+			skipping_cachy_section = false
+		}
+		if skipping_cachy_section {
+			continue
+		}
+		if trimmed.starts_with('Include') && trimmed.contains(dropin_path) {
+			continue
+		}
+		if trimmed.starts_with('# HorneroOS CachyOS') {
+			continue
+		}
+		out << raw_line
+	}
+	mut result := out.join('\n').trim_right('\n')
+	if result.len > 0 {
+		result += '\n'
+	}
+	return result
+}
+
+pub fn render_pacman_conf_with_cachyos(conf_raw string, dropin_path string, level string) string {
+	cleaned := render_pacman_conf_without_cachyos(conf_raw, dropin_path)
+	include_block := '# HorneroOS CachyOS (${level})\nInclude = ${dropin_path}'
+	lines := cleaned.split_into_lines()
+	mut insert_idx := lines.len
+	if level == 'level3' {
+		for i, line in lines {
+			t := line.split('#')[0].trim_space()
+			if t in ['[core]', '[extra]', '[multilib]'] {
+				insert_idx = i
+				break
+			}
+		}
+	} else {
+		mut after_arch := -1
+		mut in_arch := false
+		for i, line in lines {
+			t := line.split('#')[0].trim_space()
+			if t.starts_with('[') && t.ends_with(']') {
+				if t in ['[core]', '[extra]', '[multilib]'] {
+					in_arch = true
+				} else if in_arch {
+					after_arch = i
+					break
+				}
+			}
+		}
+		if after_arch >= 0 {
+			insert_idx = after_arch
+		}
+	}
+	mut out := []string{}
+	for i, line in lines {
+		if i == insert_idx {
+			out << include_block
+		}
+		out << line
+	}
+	if insert_idx >= lines.len {
+		out << include_block
+	}
+	return out.join('\n').trim_right('\n') + '\n'
 }
 
 // sig_level_is_safe rejects TrustAll or Never and requires Required.
@@ -452,10 +562,11 @@ pub fn repo_plan_report_from(p RepoProbe, opts RepoOptions) CommandResult {
 	mut steps := []string{}
 	if !st.cachyos_keyring_ready {
 		steps << 'pacman-key --recv-keys ${cachyos_signing_key_id} --keyserver keyserver.ubuntu.com'
+		steps << 'verify full PGP fingerprint ${cachyos_master_fingerprint}'
 		steps << 'pacman-key --lsign-key ${cachyos_signing_key_id}'
 		steps << 'verify SHA256 & install ${cachyos_keyring_pkg} + ${cachyos_mirrorlist_pkg}'
 	}
-	steps << 'configure [${repo_name}] with SigLevel = Required DatabaseOptional (${placement})'
+	steps << 'stage ${resolve_cachyos_dropin_path()} and configure [${repo_name}] in ${resolve_pacman_conf_path()} with SigLevel = Required DatabaseOptional (${placement})'
 	steps << 'pacman -Syu (full synchronized upgrade; partial upgrades forbidden)'
 
 	allowlist := match opts.target {
@@ -485,16 +596,17 @@ pub fn repo_plan_report_from(p RepoProbe, opts RepoOptions) CommandResult {
 		lines << 'warning: ${w}'
 	}
 	return ok_result(cmd, lines.join('\n'), {
-		'target':                opts.target
-		'repo_name':             repo_name
-		'placement':             placement
-		'sig_level':             'Required DatabaseOptional'
-		'signing_key_id':        cachyos_signing_key_id
-		'cachyos_keyring_ready': st.cachyos_keyring_ready.str()
-		'chaotic_aur_present':   st.chaotic_aur_present.str()
-		'warnings':              st.precedence_warnings.join('; ')
-		'steps':                 steps.join(' ; ')
-		'replaces_userspace':    (opts.target == 'level3').str()
+		'target':                  opts.target
+		'repo_name':               repo_name
+		'placement':               placement
+		'sig_level':               'Required DatabaseOptional'
+		'signing_key_id':          cachyos_signing_key_id
+		'signing_key_fingerprint': cachyos_master_fingerprint
+		'cachyos_keyring_ready':   st.cachyos_keyring_ready.str()
+		'chaotic_aur_present':     st.chaotic_aur_present.str()
+		'warnings':                st.precedence_warnings.join('; ')
+		'steps':                   steps.join(' ; ')
+		'replaces_userspace':      (opts.target == 'level3').str()
 	})
 }
 
@@ -520,7 +632,8 @@ pub fn repo_apply_report_from(p RepoProbe, opts RepoOptions) CommandResult {
 		return ok_result(cmd, 'Dry run (no repository files modified):\n${plan.message}',
 			data)
 	}
-	// Real execution uses pkexec + pacman -Syu after verifying drop-in / keyring.
+	// Real execution stages drop-in, orders pacman.conf, verifies 40-char PGP fingerprint
+	// + cachyos-keyring SHA256, and executes `pacman -Syu` via pkexec.
 	pkexec, elev_err := resolve_pkexec_for_exec(cmd, 'apply', 'horneroctl repo apply ${opts.target} --yes',
 		false)
 	if err_res := elev_err {
@@ -531,8 +644,78 @@ pub fn repo_apply_report_from(p RepoProbe, opts RepoOptions) CommandResult {
 	if blocker.len > 0 {
 		return fail_result(cmd, 'preflight refused: ${blocker}')
 	}
-	exec_prog, exec_args := build_privileged_exec(pkexec, pacman, ['-Syu', '--needed',
-		cachyos_keyring_pkg, cachyos_mirrorlist_pkg])
+	conf_path := resolve_pacman_conf_path()
+	dropin_path := resolve_cachyos_dropin_path()
+	mirrorlist_path := resolve_cachyos_mirrorlist_path()
+	conf_raw := os.read_file(conf_path) or { '' }
+	repo_name := plan.data['repo_name']
+	dropin_content := build_cachyos_dropin_content(opts.target, repo_name, 'Required DatabaseOptional',
+		mirrorlist_path)
+	new_conf := render_pacman_conf_with_cachyos(conf_raw, dropin_path, opts.target)
+	staged_dropin := os.join_path(os.temp_dir(), 'hornero-cachyos-dropin-${os.getpid()}.conf')
+	staged_conf := os.join_path(os.temp_dir(), 'hornero-pacman-${os.getpid()}.conf')
+	os.write_file(staged_dropin, dropin_content) or {
+		return fail_result(cmd, 'cannot stage drop-in: ${err.msg()}')
+	}
+	os.write_file(staged_conf, new_conf) or {
+		os.rm(staged_dropin) or {}
+		return fail_result(cmd, 'cannot stage pacman.conf: ${err.msg()}')
+	}
+	defer {
+		os.rm(staged_dropin) or {}
+		os.rm(staged_conf) or {}
+	}
+	bootstrap_flag := if p.cachyos_keyring_ready { '0' } else { '1' }
+	expected_sha := os.getenv('HORNERO_CACHYOS_KEYRING_SHA256')
+	apply_script := '
+set -eu
+PACMAN_BIN="\$1"
+CONF_PATH="\$2"
+DROPIN_PATH="\$3"
+STAGED_DROPIN="\$4"
+STAGED_CONF="\$5"
+MIRROR_PATH="\$6"
+BOOTSTRAP="\$7"
+KEY_ID="\$8"
+MASTER_FP="\$9"
+shift 9
+EXPECTED_SHA="\${1:-}"
+mkdir -p "\$(dirname "\$DROPIN_PATH")" "\$(dirname "\$MIRROR_PATH")" "\$(dirname "\$CONF_PATH")"
+if [ ! -f "\$MIRROR_PATH" ]; then
+  printf "%s\\n" "# CachyOS upstream mirrorlist" "Server = https://mirror.cachyos.org/repo/\\\$arch/\\\$repo" "Server = https://us.mirrors.cachyos.org/repo/\\\$arch/\\\$repo" > "\$MIRROR_PATH"
+fi
+cp "\$STAGED_DROPIN" "\$DROPIN_PATH"
+cp "\$STAGED_CONF" "\$CONF_PATH"
+if [ "\$BOOTSTRAP" = "1" ]; then
+  pacman-key --recv-keys "\$KEY_ID" --keyserver keyserver.ubuntu.com
+  FP_ACTUAL=\$(pacman-key --finger "\$KEY_ID" | tr -d " \\t\\r\\n:" | tr "[:lower:]" "[:upper:]")
+  case "\$FP_ACTUAL" in
+    *"\$MASTER_FP"*) ;;
+    *) echo "ERROR: CachyOS PGP fingerprint mismatch (expected \$MASTER_FP)" >&2; exit 1 ;;
+  esac
+  pacman-key --lsign-key "\$KEY_ID"
+  "\$PACMAN_BIN" -Sy --noconfirm
+  "\$PACMAN_BIN" -Sw --noconfirm ${cachyos_keyring_pkg} ${cachyos_mirrorlist_pkg}
+  PKG_FILE=\$(ls -t /var/cache/pacman/pkg/cachyos-keyring-*.pkg.tar.zst 2>/dev/null | head -n 1 || true)
+  if [ -n "\$PKG_FILE" ]; then
+    ACTUAL_SHA=\$(sha256sum "\$PKG_FILE" | awk "{print \\\$1}")
+    DB_SHA=\$("\$PACMAN_BIN" -Si ${cachyos_keyring_pkg} 2>/dev/null | awk -F": *" "/SHA-256 Sum/ {print \\\$2; exit}")
+    if [ -n "\$DB_SHA" ] && [ "\$ACTUAL_SHA" != "\$DB_SHA" ]; then
+      echo "ERROR: cachyos-keyring SHA256 mismatch vs signed sync DB" >&2
+      exit 1
+    fi
+    if [ -n "\$EXPECTED_SHA" ] && [ "\$ACTUAL_SHA" != "\$EXPECTED_SHA" ]; then
+      echo "ERROR: cachyos-keyring SHA256 mismatch vs pinned digest" >&2
+      exit 1
+    fi
+  fi
+fi
+"\$PACMAN_BIN" -Syu --needed ${cachyos_keyring_pkg} ${cachyos_mirrorlist_pkg}
+'
+	exec_prog, exec_args := build_privileged_exec(pkexec, '/bin/sh', ['-c', apply_script,
+		'hornero-repo-apply', pacman, conf_path, dropin_path, staged_dropin, staged_conf,
+		mirrorlist_path, bootstrap_flag, cachyos_signing_key_id, cachyos_master_fingerprint,
+		expected_sha])
 	rep := run_exec(ExecSpec{
 		prog: exec_prog
 		args: exec_args
@@ -547,7 +730,9 @@ pub fn repo_apply_report_from(p RepoProbe, opts RepoOptions) CommandResult {
 	}
 	mut data := plan.data.clone()
 	data['command_line'] = rep.command_line
-	return ok_result(cmd, 'Applied ${opts.target} repository sync (${plan.data['repo_name']}).\n${rep.output}',
+	data['dropin_path'] = dropin_path
+	data['pacman_conf'] = conf_path
+	return ok_result(cmd, 'Applied ${opts.target} repository sync (${repo_name}).\n${rep.output}',
 		data)
 }
 
@@ -609,15 +794,71 @@ pub fn repo_remove_provider_report_from(p RepoProbe, opts RepoOptions) CommandRe
 				'planned_cmds': plan_cmds.join('; ')
 			})
 	}
-	dropin := resolve_cachyos_dropin_path()
-	if os.is_file(dropin) {
-		os.rm(dropin) or {
-			return fail_result(cmd, 'cannot remove ${dropin}: ${err.msg()}')
-		}
+	pkexec, elev_err := resolve_pkexec_for_exec(cmd, 'remove-provider', 'horneroctl repo remove-provider cachyos --yes',
+		false)
+	if err_res := elev_err {
+		return err_res
 	}
-	return ok_result(cmd, 'Removed CachyOS provider drop-in (${dropin}). Run `horneroctl package upgrade --yes` to complete full repository sync.',
+	pac_bin := pacman_or_fail('repo', false) or { return fail_result(cmd, err.msg()) }
+	blocker := upgrade_preflight_blocker()
+	if blocker.len > 0 {
+		return fail_result(cmd, 'preflight refused: ${blocker}')
+	}
+	conf_path := resolve_pacman_conf_path()
+	dropin := resolve_cachyos_dropin_path()
+	conf_raw := os.read_file(conf_path) or { '' }
+	cleaned_conf := render_pacman_conf_without_cachyos(conf_raw, dropin)
+	staged_conf := os.join_path(os.temp_dir(), 'hornero-pacman-clean-${os.getpid()}.conf')
+	os.write_file(staged_conf, cleaned_conf) or {
+		return fail_result(cmd, 'cannot stage cleaned pacman.conf: ${err.msg()}')
+	}
+	defer {
+		os.rm(staged_conf) or {}
+	}
+	rm_script := '
+set -eu
+PACMAN_BIN="\$1"
+CONF_PATH="\$2"
+DROPIN_PATH="\$3"
+STAGED_CONF="\$4"
+shift 4
+TO_RM=""
+for pkg in "\$@"; do
+  if "\$PACMAN_BIN" -Qq "\$pkg" >/dev/null 2>&1; then
+    TO_RM="\$TO_RM \$pkg"
+  fi
+done
+if [ -n "\$TO_RM" ]; then
+  "\$PACMAN_BIN" -Rns --noconfirm \$TO_RM
+fi
+rm -f "\$DROPIN_PATH"
+if [ -f "\$CONF_PATH" ]; then
+  cp "\$STAGED_CONF" "\$CONF_PATH"
+fi
+"\$PACMAN_BIN" -Syu
+'
+	mut script_args := ['-c', rm_script, 'hornero-repo-remove', pac_bin, conf_path, dropin,
+		staged_conf]
+	script_args << cachy_pkgs
+	exec_prog, exec_args := build_privileged_exec(pkexec, '/bin/sh', script_args)
+	rep := run_exec(ExecSpec{
+		prog: exec_prog
+		args: exec_args
+	})
+	if !rep.ok {
+		if elev_fail := pkexec_failure_result(cmd, 'horneroctl repo remove-provider cachyos --yes',
+			rep)
+		{
+			return elev_fail
+		}
+		return fail_result(cmd, 'repo remove-provider failed (exit ${rep.exit_code}):\n${rep.output}')
+	}
+	return ok_result(cmd, 'Removed CachyOS provider drop-in (${dropin}), cleaned ${conf_path}, and synced Arch repositories.\n${rep.output}',
 		{
 			'provider':     'cachyos'
+			'dropin_path':  dropin
+			'pacman_conf':  conf_path
+			'command_line': rep.command_line
 			'planned_cmds': plan_cmds.join('; ')
 		})
 }

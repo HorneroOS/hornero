@@ -259,15 +259,18 @@ pub fn gaming_competitive_readiness_checks(sec SecurityProbe, perf PerfProbe) []
 	checks << DoctorCheck{
 		name:   'luks-pcr7-recovery'
 		ok:     cls.luks_pcr7_safe
+		warn:   cls.luks_pcr7_safe && sec.luks_encrypted && !sec.luks_recovery_slot_ok
 		detail: if !sec.luks_encrypted {
 			'root not LUKS-encrypted (PCR 7 lockout check not applicable)'
-		} else if cls.luks_pcr7_safe {
-			'LUKS encryption recovery slot check safe'
-		} else {
+		} else if !cls.luks_pcr7_safe {
 			'LUKS2 TPM2 PCR 7 binding without verified recovery slot; enroll recovery key before Secure Boot changes'
+		} else if !sec.luks_recovery_slot_ok {
+			'LUKS keyslots unverified unprivileged (run with sudo or check `cryptsetup luksDump` recovery slot before Secure Boot changes)'
+		} else {
+			'LUKS encryption recovery slot verified safe'
 		}
 	}
-	eac_ok := !cls.sbctl_violation && (!sec.eac_pe_sig_checked || sec.eac_pe_sig_valid)
+	eac_ok := !cls.sbctl_violation && (!sec.eac_signed_boot_installed || sec.eac_pe_sig_valid)
 	checks << DoctorCheck{
 		name:   'eac-kernel-signature'
 		ok:     eac_ok

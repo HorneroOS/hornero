@@ -269,3 +269,60 @@ fn test_package_upgrade_non_tty_without_display_returns_structured_error() {
 		assert r.message.contains('sudo horneroctl package upgrade --yes')
 	}
 }
+
+fn test_package_repair_executes_pacman_mkinitcpio_and_grub_mkconfig() {
+	saved := package_ops_test_save_env([
+		'HORNERO_PKEXEC_BIN',
+		'HORNERO_PACMAN_BIN',
+		'HORNERO_MKINITCPIO_BIN',
+		'HORNERO_GRUB_MKCONFIG_BIN',
+		'HORNERO_BOOT_DIR',
+		'HORNERO_PACMAN_LOCK',
+		'HORNERO_DF_BIN',
+		'HORNERO_UPDATE_HISTORY',
+	])
+	tmp := os.join_path(os.temp_dir(), 'hornero_pkg_repair_${os.getpid()}')
+	boot_dir := os.join_path(tmp, 'boot')
+	grub_dir := os.join_path(boot_dir, 'grub')
+	os.mkdir_all(grub_dir) or { assert false }
+	os.write_file(os.join_path(grub_dir, 'grub.cfg'), '# stub') or { assert false }
+	log_path := os.join_path(tmp, 'repair.log')
+	pkexec_stub := os.join_path(tmp, 'pkexec')
+	pacman_stub := os.join_path(tmp, 'pacman')
+	mk_stub := os.join_path(tmp, 'mkinitcpio')
+	grub_stub := os.join_path(tmp, 'grub-mkconfig')
+	os.write_file(pkexec_stub, '#!/bin/sh\nexec "\$@"\n') or { assert false }
+	os.write_file(pacman_stub, '#!/bin/sh\necho "pacman \$*" >> "${log_path}"\nexit 0\n') or {
+		assert false
+	}
+	os.write_file(mk_stub, '#!/bin/sh\necho "mkinitcpio \$*" >> "${log_path}"\nexit 0\n') or {
+		assert false
+	}
+	os.write_file(grub_stub, '#!/bin/sh\necho "grub-mkconfig \$*" >> "${log_path}"\nexit 0\n') or {
+		assert false
+	}
+	for b in [pkexec_stub, pacman_stub, mk_stub, grub_stub] {
+		os.chmod(b, 0o755) or { assert false }
+	}
+	os.setenv('HORNERO_PKEXEC_BIN', pkexec_stub, true)
+	os.setenv('HORNERO_PACMAN_BIN', pacman_stub, true)
+	os.setenv('HORNERO_MKINITCPIO_BIN', mk_stub, true)
+	os.setenv('HORNERO_GRUB_MKCONFIG_BIN', grub_stub, true)
+	os.setenv('HORNERO_BOOT_DIR', boot_dir, true)
+	os.setenv('HORNERO_PACMAN_LOCK', os.join_path(tmp, 'nonexistent.lck'), true)
+	os.setenv('HORNERO_DF_BIN', '/nonexistent-df', true)
+	os.setenv('HORNERO_UPDATE_HISTORY', os.join_path(tmp, 'history.jsonl'), true)
+	defer {
+		package_ops_test_restore_env(saved)
+		os.rmdir_all(tmp) or {}
+	}
+
+	r := package_repair_report(PackageUpgradeOptions{
+		yes: true
+	})
+	assert r.ok, r.message
+	log_body := os.read_file(log_path) or { '' }
+	assert log_body.contains('pacman -Syu')
+	assert log_body.contains('mkinitcpio -P')
+	assert log_body.contains('grub-mkconfig -o ${grub_dir}/grub.cfg')
+}

@@ -259,7 +259,7 @@ pub fn package_repair_report(opts PackageUpgradeOptions) CommandResult {
 	pacman := pacman_or_fail('repair', opts.dry_run) or { return fail_result(cmd, err.msg()) }
 	boot_dir := os.getenv_opt('HORNERO_BOOT_DIR') or { '/boot' }
 	bootloader := detect_bootloader_kind(boot_dir)
-	mk_prog := find_on_path('mkinitcpio')
+	mk_prog := resolve_mkinitcpio_bin()
 	mk_bin := if mk_prog.len > 0 { mk_prog } else { 'mkinitcpio' }
 	pac_prog, pac_args := build_privileged_exec(pkexec, pacman, ['-Syu'])
 	mk_exec, mk_args := build_privileged_exec(pkexec, mk_bin, ['-P'])
@@ -267,10 +267,15 @@ pub fn package_repair_report(opts PackageUpgradeOptions) CommandResult {
 		command_line(pac_prog, pac_args),
 		command_line(mk_exec, mk_args),
 	]
+	mut gb_bin := 'grub-mkconfig'
+	mut g_prog := ''
+	mut g_args := []string{}
 	if bootloader == 'grub' {
-		gb := find_on_path('grub-mkconfig')
-		gb_bin := if gb.len > 0 { gb } else { 'grub-mkconfig' }
-		g_prog, g_args := build_privileged_exec(pkexec, gb_bin, ['-o', '${boot_dir}/grub/grub.cfg'])
+		gb := resolve_grub_mkconfig_bin()
+		if gb.len > 0 {
+			gb_bin = gb
+		}
+		g_prog, g_args = build_privileged_exec(pkexec, gb_bin, ['-o', '${boot_dir}/grub/grub.cfg'])
 		planned << command_line(g_prog, g_args)
 	}
 	if opts.dry_run {
@@ -281,6 +286,12 @@ pub fn package_repair_report(opts PackageUpgradeOptions) CommandResult {
 				'command_line':  planned.join(' && ')
 				'rollback_mode': recovery_rollback_mode(recovery_probe())
 			})
+	}
+	if mk_prog.len == 0 {
+		return fail_result(cmd, 'mkinitcpio not found on PATH; cannot complete initramfs repair')
+	}
+	if bootloader == 'grub' && resolve_grub_mkconfig_bin().len == 0 {
+		return fail_result(cmd, 'grub-mkconfig not found on PATH; cannot regenerate GRUB configuration')
 	}
 	blocker := upgrade_preflight_blocker()
 	if blocker.len > 0 {
@@ -297,11 +308,36 @@ pub fn package_repair_report(opts PackageUpgradeOptions) CommandResult {
 		}
 		return fail_result(cmd, 'repair pacman -Syu failed (exit ${rep.exit_code}):\n${rep.output}')
 	}
-	return ok_result(cmd, 'Coherent full-upgrade sync completed.\n${rep.output}', {
-		'command_line':  planned.join(' && ')
-		'bootloader':    bootloader
-		'rollback_mode': recovery_rollback_mode(recovery_probe())
+	mk_rep := run_exec(ExecSpec{
+		prog: mk_exec
+		args: mk_args
 	})
+	if !mk_rep.ok {
+		if elev_fail := pkexec_failure_result(cmd, 'horneroctl package repair --yes', mk_rep) {
+			return elev_fail
+		}
+		return fail_result(cmd, 'repair mkinitcpio -P failed (exit ${mk_rep.exit_code}):\n${mk_rep.output}')
+	}
+	if bootloader == 'grub' {
+		g_rep := run_exec(ExecSpec{
+			prog: g_prog
+			args: g_args
+		})
+		if !g_rep.ok {
+			if elev_fail := pkexec_failure_result(cmd, 'horneroctl package repair --yes',
+				g_rep)
+			{
+				return elev_fail
+			}
+			return fail_result(cmd, 'repair grub-mkconfig failed (exit ${g_rep.exit_code}):\n${g_rep.output}')
+		}
+	}
+	return ok_result(cmd, 'Coherent full-upgrade sync, mkinitcpio -P, and bootloader repair completed.\n${rep.output}',
+		{
+			'command_line':  planned.join(' && ')
+			'bootloader':    bootloader
+			'rollback_mode': recovery_rollback_mode(recovery_probe())
+		})
 }
 
 // DepEntry is one pinned dependency: the command to probe plus the

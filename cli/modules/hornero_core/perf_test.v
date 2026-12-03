@@ -107,3 +107,46 @@ fn test_perf_scheduler_disable_eevdf_fallback_and_state_persistence() {
 	assert dis.ok
 	assert dis.data['fallback'] == 'eevdf'
 }
+
+fn test_perf_probe_reads_default_perf_profile_fallback_and_emits_slice_and_reboot() {
+	root := os.join_path(os.temp_dir(), 'hornero-perf-default-test-${os.getpid()}')
+	os.mkdir_all(root) or { assert false }
+	state_file := os.join_path(root, 'missing-user-perf-profile')
+	default_file := os.join_path(root, 'default-perf-profile')
+	os.write_file(default_file, 'gaming\n') or { assert false }
+	saved_state := os.getenv('HORNERO_PERF_STATE_FILE')
+	saved_default := os.getenv('HORNERO_DEFAULT_PERF_PROFILE_FILE')
+	os.setenv('HORNERO_PERF_STATE_FILE', state_file, true)
+	os.setenv('HORNERO_DEFAULT_PERF_PROFILE_FILE', default_file, true)
+	defer {
+		if saved_state.len == 0 {
+			os.unsetenv('HORNERO_PERF_STATE_FILE')
+		} else {
+			os.setenv('HORNERO_PERF_STATE_FILE', saved_state, true)
+		}
+		if saved_default.len == 0 {
+			os.unsetenv('HORNERO_DEFAULT_PERF_PROFILE_FILE')
+		} else {
+			os.setenv('HORNERO_DEFAULT_PERF_PROFILE_FILE', saved_default, true)
+		}
+		os.rmdir_all(root) or {}
+	}
+	probed := probe_perf_state()
+	assert probed.active_profile == 'gaming'
+
+	// User state overrides system default when present.
+	os.write_file(state_file, 'studio\n') or { assert false }
+	probed_user := probe_perf_state()
+	assert probed_user.active_profile == 'studio'
+
+	// perf status emits systemd_slice, reboot_required, and reboot_reason.
+	st := perf_status_report_from(PerfProbe{
+		active_profile:      'competitive-gaming'
+		sched_ext_supported: true
+		running_pkgbase:     'linux'
+	})
+	assert st.ok
+	assert st.data['systemd_slice'] == 'app-games.slice'
+	assert st.data['reboot_required'] == 'true'
+	assert st.data['reboot_reason'].contains('linux-cachyos-eac')
+}

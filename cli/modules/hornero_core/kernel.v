@@ -243,7 +243,172 @@ pub fn detect_bootloader_kind(boot_dir string) string {
 	return 'unknown'
 }
 
+fn resolve_mkinitcpio_bin() string {
+	env := os.getenv('HORNERO_MKINITCPIO_BIN')
+	if env.len > 0 {
+		return env
+	}
+	return find_on_path('mkinitcpio')
+}
+
+fn resolve_grub_mkconfig_bin() string {
+	env := os.getenv('HORNERO_GRUB_MKCONFIG_BIN')
+	if env.len > 0 {
+		return env
+	}
+	return find_on_path('grub-mkconfig')
+}
+
+pub fn parse_pacman_pkg_version(output string) string {
+	fields := output.trim_space().fields()
+	if fields.len >= 2 {
+		ver := fields[1].trim_space()
+		if ver.contains('-') {
+			return ver.all_before('-')
+		}
+		return ver
+	}
+	return ''
+}
+
+pub fn probe_nvidia_utils_version() string {
+	env := os.getenv('HORNERO_NVIDIA_UTILS_VERSION')
+	if env.len > 0 {
+		return env.trim_space()
+	}
+	pac := resolve_pacman_bin()
+	if pac.len > 0 {
+		rep := run_exec(ExecSpec{
+			prog:        pac
+			args:        ['-Q', 'nvidia-utils']
+			timeout_sec: 2
+		})
+		if rep.ok {
+			ver := parse_pacman_pkg_version(rep.output)
+			if ver.len > 0 {
+				return ver
+			}
+		}
+	}
+	usr_lib := os.getenv_opt('HORNERO_USR_LIB_DIR') or { '/usr/lib' }
+	for entry in os.ls(usr_lib) or { []string{} } {
+		if entry.starts_with('libGLX_nvidia.so.') {
+			suffix := entry['libGLX_nvidia.so.'.len..]
+			if suffix.len > 0 && suffix != '0' && suffix.contains('.') {
+				return suffix
+			}
+		}
+	}
+	return ''
+}
+
+pub fn parse_bootctl_default_entry(raw string) string {
+	mut in_default := false
+	for raw_line in raw.split_into_lines() {
+		trimmed := raw_line.trim_space()
+		if trimmed == 'Default Boot Loader Entry:' {
+			in_default = true
+			continue
+		}
+		if in_default {
+			if trimmed.len == 0 {
+				break
+			}
+			if trimmed.starts_with('id:') {
+				return trimmed.all_after('id:').trim_space()
+			}
+		}
+	}
+	return ''
+}
+
+pub fn find_grub_menuentry_for_kernel(grub_cfg string, kernel_id string) string {
+	needle := 'vmlinuz-${kernel_id}'
+	mut titles := []string{}
+	mut positions := []int{}
+	mut idx := 0
+	for {
+		pos := grub_cfg.index_after('menuentry', idx) or { break }
+		// Ensure word boundary before/after `menuentry`.
+		before_ok := pos == 0 || grub_cfg[pos - 1] in [` `, `\t`, `\n`, `\r`, `{`, `;`]
+		after_pos := pos + 'menuentry'.len
+		after_ok := after_pos < grub_cfg.len && grub_cfg[after_pos] in [` `, `\t`]
+		if before_ok && after_ok {
+			rest := grub_cfg[after_pos..].trim_left(' \t')
+			if rest.len > 0 && (rest[0] == `'` || rest[0] == `"`) {
+				q := rest[0]
+				end_q := rest[1..].index_u8(q)
+				if end_q >= 0 {
+					titles << rest[1..1 + end_q]
+					positions << pos
+				}
+			}
+		}
+		idx = pos + 'menuentry'.len
+	}
+	mut fallback_match := ''
+	for i, title in titles {
+		start := positions[i]
+		end := if i + 1 < positions.len { positions[i + 1] } else { grub_cfg.len }
+		body := grub_cfg[start..end]
+		mut search_from := 0
+		mut matched := false
+		for {
+			m := body.index_after(needle, search_from) or { break }
+			end_m := m + needle.len
+			if end_m >= body.len || body[end_m] in [` `, `\t`, `\n`, `\r`, `'`, `"`, `;`] {
+				matched = true
+				break
+			}
+			search_from = end_m
+		}
+		if matched {
+			lower_t := title.to_lower()
+			if !lower_t.contains('fallback') && !lower_t.contains('recovery') {
+				return title
+			}
+			if fallback_match.len == 0 {
+				fallback_match = title
+			}
+		}
+	}
+	return fallback_match
+}
+
+pub fn find_systemd_boot_entry_for_kernel(entries_dir string, kernel_id string) string {
+	mut files := (os.ls(entries_dir) or { []string{} }).filter(it.ends_with('.conf'))
+	files.sort()
+	if files.len == 0 {
+		return ''
+	}
+	mut ordered := files.filter(!it.to_lower().contains('fallback'))
+	ordered << files.filter(it.to_lower().contains('fallback'))
+	target_img := 'vmlinuz-${kernel_id}'
+	for f in ordered {
+		content := os.read_file(os.join_path(entries_dir, f)) or { continue }
+		for raw_line in content.split_into_lines() {
+			line := raw_line.split('#')[0].trim_space()
+			fields := line.fields()
+			if fields.len >= 2 && fields[0] == 'linux' {
+				img := os.base(fields[1].trim_space())
+				if img == target_img {
+					return f
+				}
+			}
+		}
+	}
+	// Filename fallback if entry content was unreadable.
+	for f in ordered {
+		if f == '${kernel_id}.conf' || f.ends_with('_${kernel_id}.conf')
+			|| f.ends_with('-${kernel_id}.conf') {
+			return f
+		}
+	}
+	return ''
+}
+
 pub fn probe_kernel_state() KernelProbe {
+	boot_dir := os.getenv_opt('HORNERO_BOOT_DIR') or { '/boot' }
 	running_rel := (os.read_file(resolve_kernel_release_file()) or { '' }).trim_space()
 	modules_root := resolve_modules_root()
 	mut running_pkgbase := ''
@@ -263,8 +428,8 @@ pub fn probe_kernel_state() KernelProbe {
 			}
 		}
 	}
-	// Fallback: check /boot/vmlinuz-* if readable and modules_root yielded none.
-	for f in os.ls('/boot') or { []string{} } {
+	// Fallback: check ${boot_dir}/vmlinuz-* if readable and modules_root yielded none.
+	for f in os.ls(boot_dir) or { []string{} } {
 		if f.starts_with('vmlinuz-') {
 			name := f['vmlinuz-'.len..]
 			if name.len > 0 && name !in installed {
@@ -274,7 +439,6 @@ pub fn probe_kernel_state() KernelProbe {
 	}
 	installed.sort()
 
-	boot_dir := os.getenv_opt('HORNERO_BOOT_DIR') or { '/boot' }
 	bootloader := detect_bootloader_kind(boot_dir)
 	mut default_boot := ''
 	if os.is_file(os.join_path(boot_dir, 'loader', 'loader.conf')) {
@@ -283,6 +447,41 @@ pub fn probe_kernel_state() KernelProbe {
 			t := line.split('#')[0].trim_space()
 			if t.starts_with('default ') || t.starts_with('default\t') {
 				default_boot = t.all_after('default').trim_space()
+			}
+		}
+	}
+	if default_boot.len == 0 && bootloader == 'systemd-boot' {
+		mut bc_out := os.getenv('HORNERO_BOOTCTL_STATUS_OUTPUT')
+		if bc_out.len == 0 {
+			bc := find_on_path('bootctl')
+			if bc.len > 0 {
+				rep := run_exec(ExecSpec{
+					prog:        bc
+					args:        ['status']
+					timeout_sec: 2
+				})
+				if rep.ok {
+					bc_out = rep.output
+				}
+			}
+		}
+		default_boot = parse_bootctl_default_entry(bc_out)
+	}
+	if default_boot.len == 0 && bootloader == 'grub' {
+		ge := find_on_path('grub-editenv')
+		if ge.len > 0 {
+			rep := run_exec(ExecSpec{
+				prog:        ge
+				args:        ['list']
+				timeout_sec: 2
+			})
+			if rep.ok {
+				for line in rep.output.split_into_lines() {
+					if line.starts_with('saved_entry=') {
+						default_boot = line.all_after('saved_entry=').trim_space()
+						break
+					}
+				}
 			}
 		}
 	}
@@ -295,10 +494,10 @@ pub fn probe_kernel_state() KernelProbe {
 	rec_mode := recovery_rollback_mode(rec)
 	needs_reboot, reboot_reason := reboot_required()
 
-	mut utils_ver := ''
-	if gpu.has_userspace {
-		// Best-effort read from nvidia-smi or module version.
-		utils_ver = gpu.module_version
+	utils_ver := if gpu.has_userspace || gpu.has_nvidia {
+		probe_nvidia_utils_version()
+	} else {
+		''
 	}
 
 	return KernelProbe{
@@ -424,6 +623,7 @@ pub fn kernel_list_report() CommandResult {
 
 pub fn kernel_status_report_from(p KernelProbe) CommandResult {
 	fallback_present := p.installed_kernels.len >= 2
+	running_entry := find_kernel_entry(p.running_pkgbase) or { KernelCatalogEntry{} }
 	lines := [
 		'running: ${if p.running_release.len > 0 { p.running_release } else { 'unknown' }} (pkgbase=${if p.running_pkgbase.len > 0 {
 			p.running_pkgbase
@@ -457,10 +657,12 @@ pub fn kernel_status_report_from(p KernelProbe) CommandResult {
 		'esp_free_kb':           p.esp_free_kb.str()
 		'has_nvidia':            p.has_nvidia.str()
 		'nvidia_module_version': p.nvidia_module_version
+		'nvidia_utils_version':  p.nvidia_utils_version
 		'nvidia_dkms_present':   p.nvidia_dkms_present.str()
 		'cachyos_repo_enabled':  p.cachyos_repo_enabled.str()
 		'sched_ext_available':   p.sched_ext_available.str()
 		'ntsync_available':      p.ntsync_available.str()
+		'eac_signed':            running_entry.eac_signed.str()
 		'mkinitcpio_hooks':      p.mkinitcpio_hooks.join(',')
 		'recovery_mode':         p.recovery_mode
 		'reboot_required':       p.reboot_required.str()
@@ -536,6 +738,7 @@ pub fn kernel_plan_report_from(p KernelProbe, opts KernelOptions) CommandResult 
 	entry := find_kernel_entry(opts.target) or {
 		return fail_result(cmd, 'unknown kernel: ${opts.target}.\nRun: horneroctl kernel list')
 	}
+	esp_free_mib := if p.esp_free_kb >= 0 { p.esp_free_kb / 1024 } else { -1 }
 	if op == 'remove' {
 		if opts.target == p.running_pkgbase {
 			return fail_result_data(cmd, 'refusing to remove currently running kernel ${opts.target}: switch to and boot a fallback kernel first.',
@@ -559,39 +762,83 @@ pub fn kernel_plan_report_from(p KernelProbe, opts KernelOptions) CommandResult 
 		cmd_str := command_line(pac_prog, ['-Rns', entry.id, entry.headers])
 		return ok_result(cmd, 'kernel plan remove ${entry.id}:\n  command: ${cmd_str}\n  reboot_required: false',
 			{
-				'operation':       'remove'
-				'kernel':          entry.id
-				'packages':        '${entry.id},${entry.headers}'
-				'command_line':    cmd_str
-				'reboot_required': 'false'
+				'operation':        'remove'
+				'kernel':           entry.id
+				'headers':          entry.headers
+				'packages':         '${entry.id},${entry.headers}'
+				'esp_free_kb':      p.esp_free_kb.str()
+				'esp_free_mib':     esp_free_mib.str()
+				'esp_required_mib': '0'
+				'command_line':     cmd_str
+				'reboot_required':  'false'
 			})
 	}
 	if op == 'switch' {
 		if entry.id !in p.installed_kernels {
 			return fail_result(cmd, 'cannot switch to ${entry.id}: kernel is not installed.\nExample: horneroctl kernel install ${entry.id} --dry-run')
 		}
+		boot_dir := os.getenv_opt('HORNERO_BOOT_DIR') or { '/boot' }
+		mut target_entry := ''
+		if p.bootloader == 'grub' {
+			grub_cfg_path := os.getenv_opt('HORNERO_GRUB_CFG') or {
+				os.join_path(boot_dir, 'grub', 'grub.cfg')
+			}
+			if os.is_file(grub_cfg_path) {
+				grub_raw := os.read_file(grub_cfg_path) or { '' }
+				target_entry = find_grub_menuentry_for_kernel(grub_raw, entry.id)
+				if target_entry.len == 0 {
+					return fail_result_data(cmd, 'no GRUB menuentry found for ${entry.id} in ${grub_cfg_path}',
+						{
+							'error_code': 'kernel.boot_entry_not_found'
+						})
+				}
+			}
+		} else {
+			entries_dir := os.join_path(boot_dir, 'loader', 'entries')
+			target_entry = find_systemd_boot_entry_for_kernel(entries_dir, entry.id)
+			if target_entry.len == 0 && os.is_dir(entries_dir) {
+				existing := (os.ls(entries_dir) or { []string{} }).filter(it.ends_with('.conf'))
+				if existing.len > 0 {
+					return fail_result_data(cmd, 'no systemd-boot entry found for ${entry.id} in ${entries_dir}',
+						{
+							'error_code': 'kernel.boot_entry_not_found'
+						})
+				}
+			}
+		}
 		verb := if opts.next_boot { 'oneshot' } else { 'default' }
+		display_entry := if target_entry.len > 0 {
+			target_entry
+		} else {
+			'<entry-for-${entry.id}>'
+		}
 		boot_cmd := if p.bootloader == 'grub' {
+			grub_arg := if target_entry.len > 0 { target_entry } else { entry.id }
 			if opts.next_boot {
-				'grub-reboot ${entry.id}'
+				command_line('grub-reboot', [grub_arg])
 			} else {
-				'grub-set-default ${entry.id}'
+				command_line('grub-set-default', [grub_arg])
 			}
 		} else {
 			if opts.next_boot {
-				'bootctl set-oneshot <entry-for-${entry.id}>'
+				command_line('bootctl', ['set-oneshot', display_entry])
 			} else {
-				'bootctl set-default <entry-for-${entry.id}>'
+				command_line('bootctl', ['set-default', display_entry])
 			}
 		}
 		return ok_result(cmd, 'kernel plan switch ${entry.id} (${verb}, bootloader=${p.bootloader}):\n  command: ${boot_cmd}\n  reboot_required: true',
 			{
-				'operation':       'switch'
-				'kernel':          entry.id
-				'bootloader':      p.bootloader
-				'next_boot':       opts.next_boot.str()
-				'command_line':    boot_cmd
-				'reboot_required': 'true'
+				'operation':        'switch'
+				'kernel':           entry.id
+				'headers':          entry.headers
+				'bootloader':       p.bootloader
+				'boot_entry':       target_entry
+				'next_boot':        opts.next_boot.str()
+				'esp_free_kb':      p.esp_free_kb.str()
+				'esp_free_mib':     esp_free_mib.str()
+				'esp_required_mib': '0'
+				'command_line':     boot_cmd
+				'reboot_required':  'true'
 			})
 	}
 
@@ -645,17 +892,21 @@ pub fn kernel_plan_report_from(p KernelProbe, opts KernelOptions) CommandResult 
 		lines << '  warning: ${w}'
 	}
 	return ok_result(cmd, lines.join('\n'), {
-		'operation':       'install'
-		'kernel':          entry.id
-		'provider':        entry.provider
-		'packages':        pkgs.join(',')
-		'nvidia_module':   nv_pkg
-		'bootloader':      p.bootloader
-		'recovery_mode':   p.recovery_mode
-		'eac_signed':      entry.eac_signed.str()
-		'command_line':    cmd_str
-		'warnings':        warnings.join('; ')
-		'reboot_required': 'true'
+		'operation':        'install'
+		'kernel':           entry.id
+		'headers':          entry.headers
+		'provider':         entry.provider
+		'packages':         pkgs.join(',')
+		'nvidia_module':    nv_pkg
+		'bootloader':       p.bootloader
+		'recovery_mode':    p.recovery_mode
+		'eac_signed':       entry.eac_signed.str()
+		'esp_free_kb':      p.esp_free_kb.str()
+		'esp_free_mib':     esp_free_mib.str()
+		'esp_required_mib': '64'
+		'command_line':     cmd_str
+		'warnings':         warnings.join('; ')
+		'reboot_required':  'true'
 	})
 }
 
@@ -746,6 +997,13 @@ pub fn kernel_switch_report_from(p KernelProbe, opts KernelOptions) CommandResul
 	if err_res := elev_err {
 		return err_res
 	}
+	target_entry := plan.data['boot_entry']
+	if target_entry.len == 0 {
+		return fail_result_data(cmd, 'could not resolve exact boot entry for ${opts.target} (bootloader=${p.bootloader}); refusing ambiguous wildcard switch',
+			{
+				'error_code': 'kernel.boot_entry_not_found'
+			})
+	}
 	mut prog := if p.bootloader == 'grub' {
 		if opts.next_boot { find_on_path('grub-reboot') } else { find_on_path('grub-set-default') }
 	} else {
@@ -755,11 +1013,11 @@ pub fn kernel_switch_report_from(p KernelProbe, opts KernelOptions) CommandResul
 		return fail_result(cmd, 'bootloader control binary not found for ${p.bootloader}')
 	}
 	args := if p.bootloader == 'grub' {
-		[opts.target]
+		[target_entry]
 	} else if opts.next_boot {
-		['set-oneshot', '*${opts.target}*']
+		['set-oneshot', target_entry]
 	} else {
-		['set-default', '*${opts.target}*']
+		['set-default', target_entry]
 	}
 	exec_prog, exec_args := build_privileged_exec(pkexec, prog, args)
 	rep := run_exec(ExecSpec{
@@ -895,12 +1153,125 @@ pub fn kernel_migrate_report_from(p KernelProbe, opts KernelOptions) CommandResu
 				'steps':           steps.join('; ')
 			})
 	}
-	return kernel_install_report_from(p, KernelOptions{
-		action:  'install'
+	pkexec, elev_err := resolve_pkexec_for_exec(cmd, 'migrate', 'horneroctl kernel migrate --target ${target} --yes',
+		false)
+	if err_res := elev_err {
+		return err_res
+	}
+	pacman := pacman_or_fail('kernel', false) or { return fail_result(cmd, err.msg()) }
+	blocker := upgrade_preflight_blocker()
+	if blocker.len > 0 {
+		return fail_result(cmd, 'preflight refused: ${blocker}')
+	}
+	mk_bin := resolve_mkinitcpio_bin()
+	if mk_bin.len == 0 {
+		return fail_result(cmd, 'mkinitcpio not found on PATH; cannot rebuild initramfs during migration')
+	}
+	boot_dir := os.getenv_opt('HORNERO_BOOT_DIR') or { '/boot' }
+	mut gb_bin := ''
+	if p.bootloader == 'grub' {
+		gb_bin = resolve_grub_mkconfig_bin()
+		if gb_bin.len == 0 {
+			return fail_result(cmd, 'grub-mkconfig not found on PATH; cannot regenerate GRUB config during migration')
+		}
+	}
+
+	mut executed := []string{}
+	if entry.provider == 'cachyos' && !p.cachyos_repo_enabled {
+		repo_res := repo_apply_report_from(probe_repo_state(), RepoOptions{
+			action: 'apply'
+			target: 'level1'
+			isa:    'auto'
+			yes:    true
+		})
+		if !repo_res.ok {
+			return repo_res
+		}
+		if repo_cmd := repo_res.data['command_line'] {
+			executed << repo_cmd
+		}
+	}
+
+	post_repo_probe := KernelProbe{
+		...p
+		cachyos_repo_enabled: p.cachyos_repo_enabled || entry.provider == 'cachyos'
+	}
+	plan := kernel_plan_report_from(post_repo_probe, KernelOptions{
+		action:  'plan'
+		plan_op: 'install'
 		target:  target
-		yes:     true
-		dry_run: false
 	})
+	if !plan.ok {
+		return plan
+	}
+	mut pac_args := ['-Syu', '--needed']
+	if !has_arch_fallback && target !in ['linux', 'linux-lts'] {
+		pac_args << 'linux-lts'
+		pac_args << 'linux-lts-headers'
+	}
+	for pkg in plan.data['packages'].split(',').filter(it.len > 0) {
+		if pkg !in pac_args {
+			pac_args << pkg
+		}
+	}
+	pac_prog, pac_exec_args := build_privileged_exec(pkexec, pacman, pac_args)
+	pac_rep := run_exec(ExecSpec{
+		prog: pac_prog
+		args: pac_exec_args
+	})
+	if !pac_rep.ok {
+		if elev_fail := pkexec_failure_result(cmd, 'horneroctl kernel migrate --target ${target} --yes',
+			pac_rep)
+		{
+			return elev_fail
+		}
+		return fail_result(cmd, 'kernel migrate package sync failed (exit ${pac_rep.exit_code}):\n${pac_rep.output}')
+	}
+	executed << pac_rep.command_line
+
+	mk_prog, mk_args := build_privileged_exec(pkexec, mk_bin, ['-P'])
+	mk_rep := run_exec(ExecSpec{
+		prog: mk_prog
+		args: mk_args
+	})
+	if !mk_rep.ok {
+		if elev_fail := pkexec_failure_result(cmd, 'horneroctl kernel migrate --target ${target} --yes',
+			mk_rep)
+		{
+			return elev_fail
+		}
+		return fail_result(cmd, 'kernel migrate mkinitcpio -P failed (exit ${mk_rep.exit_code}):\n${mk_rep.output}')
+	}
+	executed << mk_rep.command_line
+
+	if p.bootloader == 'grub' {
+		g_prog, g_args := build_privileged_exec(pkexec, gb_bin, ['-o', os.join_path(boot_dir,
+			'grub', 'grub.cfg')])
+		g_rep := run_exec(ExecSpec{
+			prog: g_prog
+			args: g_args
+		})
+		if !g_rep.ok {
+			if elev_fail := pkexec_failure_result(cmd, 'horneroctl kernel migrate --target ${target} --yes',
+				g_rep)
+			{
+				return elev_fail
+			}
+			return fail_result(cmd, 'kernel migrate grub-mkconfig failed (exit ${g_rep.exit_code}):\n${g_rep.output}')
+		}
+		executed << g_rep.command_line
+	}
+
+	return ok_result(cmd, 'Migrated kernel installation to ${target} (bootloader=${p.bootloader}, hooks=${initramfs_style}). Reboot to boot ${target}.',
+		{
+			'target':          target
+			'bootloader':      p.bootloader
+			'initramfs_style': initramfs_style
+			'recovery_mode':   p.recovery_mode
+			'arch_fallback':   (has_arch_fallback || target in ['linux', 'linux-lts'] || 'linux-lts' in pac_args).str()
+			'command_line':    executed.join(' && ')
+			'steps':           steps.join('; ')
+		})
 }
 
 pub fn kernel_migrate_report(opts KernelOptions) CommandResult {

@@ -192,7 +192,7 @@ kernelProviders:
     keyring: cachyos-keyring
     keyringPackageUrl: https://mirror.cachyos.org/repo/x86_64/cachyos/cachyos-keyring-20240331-1-any.pkg.tar.zst
     signingKeyId: F3B607488DB35A47
-    signingKeyFingerprint: 882D848B8DB35A47
+    signingKeyFingerprint: 882DCFE48E2051D48E2562ABF3B607488DB35A47
     sigLevel: Required DatabaseOptional
     trustAnchor: Pinned CachyOS repository signing key (F3B607488DB35A47) and cachyos-keyring verification
     repositoryLevel: 1
