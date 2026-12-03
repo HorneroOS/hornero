@@ -142,6 +142,28 @@ pub fn run_doctor() []DoctorCheck {
 	checks << appearance_doctor_checks()
 	checks << grub_boot_menu_doctor_checks('/usr/lib/modules', '/boot', '/boot/grub/grub.cfg')
 	checks << wifi_powersave_live_checks()
+	// Performance scheduler exclusivity & kernel reboot readiness checks (read-only).
+	perf_p := probe_perf_state()
+	checks << DoctorCheck{
+		name:   'perf-scheduler-exclusivity'
+		ok:     perf_p.active_conflicts.len == 0
+		detail: if perf_p.active_conflicts.len == 0 {
+			'no conflicting scheduler services active (profile=${perf_p.active_profile})'
+		} else {
+			'conflicting scheduler service(s) active: ${perf_p.active_conflicts.join(', ')} — disable conflicting daemons for SCX exclusivity'
+		}
+	}
+	needs_reboot, reboot_msg := reboot_required()
+	checks << DoctorCheck{
+		name:   'kernel-modules-coherence'
+		ok:     true
+		warn:   needs_reboot
+		detail: if needs_reboot {
+			reboot_msg
+		} else {
+			'running kernel modules present on disk'
+		}
+	}
 	return checks
 }
 

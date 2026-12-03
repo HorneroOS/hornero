@@ -31,40 +31,45 @@ pub:
 
 pub struct StoreApp {
 pub:
-	id                 string
-	name               string
-	aliases            []string
-	summary            string
-	summary_es         string
-	description        string
-	description_es     string
-	category           string
-	tags               []string
-	collections        []string
-	profiles           []string
-	featured           bool
-	priority           int
-	publisher          string
-	homepage           string
-	repository         string
-	support_url        string
-	icon               string
-	license            string
-	is_open_source     bool
-	pricing            string
-	requires_account   bool
-	architectures      []string
-	wayland_support    string
-	gpu_requirement    string
-	hardware_notes     string
-	stability          string
-	status             string
-	recommended_source string
-	sources            []StoreSource
-	permissions_note   string
-	known_limitations  string
-	last_verified      string
-	deprecated         bool
+	id                       string
+	name                     string
+	aliases                  []string
+	summary                  string
+	summary_es               string
+	description              string
+	description_es           string
+	category                 string
+	tags                     []string
+	collections              []string
+	profiles                 []string
+	featured                 bool
+	priority                 int
+	publisher                string
+	homepage                 string
+	repository               string
+	support_url              string
+	icon                     string
+	license                  string
+	is_open_source           bool
+	pricing                  string
+	requires_account         bool
+	architectures            []string
+	wayland_support          string
+	gpu_requirement          string
+	hardware_notes           string
+	stability                string
+	status                   string
+	recommended_source       string
+	sources                  []StoreSource
+	permissions_note         string
+	known_limitations        string
+	last_verified            string
+	deprecated               bool
+	launcher_managed         bool
+	requires_launcher        string
+	anti_cheat_provider      string
+	anti_cheat_linux_support string
+	proprietary_consent_req  bool
 }
 
 pub struct StoreCategory {
@@ -115,24 +120,29 @@ pub:
 
 pub struct StoreAppView {
 pub:
-	id                 string
-	name               string
-	summary            string
-	summary_es         string
-	category           string
-	featured           bool
-	publisher          string
-	icon               string
-	license            string
-	is_open_source     bool
-	status             string
-	stability          string
-	recommended_source string
-	installed          bool
-	installed_via      string
-	policy_allowed     bool
-	policy_reason      string
-	sources            []StoreSource
+	id                       string
+	name                     string
+	summary                  string
+	summary_es               string
+	category                 string
+	featured                 bool
+	publisher                string
+	icon                     string
+	license                  string
+	is_open_source           bool
+	status                   string
+	stability                string
+	recommended_source       string
+	installed                bool
+	installed_via            string
+	policy_allowed           bool
+	policy_reason            string
+	launcher_managed         bool
+	requires_launcher        string
+	anti_cheat_provider      string
+	anti_cheat_linux_support string
+	proprietary_consent_req  bool
+	sources                  []StoreSource
 }
 
 pub struct StoreCategorySummary {
@@ -383,41 +393,62 @@ pub fn parse_app_catalog(raw string, source_path string) !AppCatalog {
 					}
 				}
 			}
+			mut ac_provider := ''
+			mut ac_support := ''
+			if ac_any := m['anti_cheat'] {
+				if ac_any is map[string]json2.Any {
+					acm := ac_any.as_map()
+					ac_provider = j_str(acm, 'provider')
+					ac_support = j_str(acm, 'linux_support')
+				}
+			}
+			mut consent_req := !j_bool(m, 'is_open_source')
+			if pc_any := m['proprietary_consent'] {
+				if pc_any is map[string]json2.Any {
+					pcm := pc_any.as_map()
+					consent_req = j_bool(pcm, 'required')
+				}
+			}
 			apps << StoreApp{
-				id:                 j_str(m, 'id')
-				name:               j_str(m, 'name')
-				aliases:            j_str_list(m, 'aliases')
-				summary:            j_str(m, 'summary')
-				summary_es:         j_str(m, 'summary_es')
-				description:        j_str(m, 'description')
-				description_es:     j_str(m, 'description_es')
-				category:           j_str(m, 'category')
-				tags:               j_str_list(m, 'tags')
-				collections:        j_str_list(m, 'collections')
-				profiles:           j_str_list(m, 'profiles')
-				featured:           j_bool(m, 'featured')
-				priority:           j_int(m, 'priority')
-				publisher:          j_str(m, 'publisher')
-				homepage:           j_str(m, 'homepage')
-				repository:         j_str(m, 'repository')
-				support_url:        j_str(m, 'support_url')
-				icon:               j_str(m, 'icon')
-				license:            j_str(m, 'license')
-				is_open_source:     j_bool(m, 'is_open_source')
-				pricing:            j_str(m, 'pricing')
-				requires_account:   j_bool(m, 'requires_account')
-				architectures:      j_str_list(m, 'architectures')
-				wayland_support:    j_str(m, 'wayland_support')
-				gpu_requirement:    j_str(m, 'gpu_requirement')
-				hardware_notes:     j_str(m, 'hardware_notes')
-				stability:          j_str(m, 'stability')
-				status:             j_str(m, 'status')
-				recommended_source: j_str(m, 'recommended_source')
-				sources:            srcs
-				permissions_note:   j_str(m, 'permissions_note')
-				known_limitations:  j_str(m, 'known_limitations')
-				last_verified:      j_str(m, 'last_verified')
-				deprecated:         j_bool(m, 'deprecated')
+				id:                       j_str(m, 'id')
+				name:                     j_str(m, 'name')
+				aliases:                  j_str_list(m, 'aliases')
+				summary:                  j_str(m, 'summary')
+				summary_es:               j_str(m, 'summary_es')
+				description:              j_str(m, 'description')
+				description_es:           j_str(m, 'description_es')
+				category:                 j_str(m, 'category')
+				tags:                     j_str_list(m, 'tags')
+				collections:              j_str_list(m, 'collections')
+				profiles:                 j_str_list(m, 'profiles')
+				featured:                 j_bool(m, 'featured')
+				priority:                 j_int(m, 'priority')
+				publisher:                j_str(m, 'publisher')
+				homepage:                 j_str(m, 'homepage')
+				repository:               j_str(m, 'repository')
+				support_url:              j_str(m, 'support_url')
+				icon:                     j_str(m, 'icon')
+				license:                  j_str(m, 'license')
+				is_open_source:           j_bool(m, 'is_open_source')
+				pricing:                  j_str(m, 'pricing')
+				requires_account:         j_bool(m, 'requires_account')
+				architectures:            j_str_list(m, 'architectures')
+				wayland_support:          j_str(m, 'wayland_support')
+				gpu_requirement:          j_str(m, 'gpu_requirement')
+				hardware_notes:           j_str(m, 'hardware_notes')
+				stability:                j_str(m, 'stability')
+				status:                   j_str(m, 'status')
+				recommended_source:       j_str(m, 'recommended_source')
+				sources:                  srcs
+				permissions_note:         j_str(m, 'permissions_note')
+				known_limitations:        j_str(m, 'known_limitations')
+				last_verified:            j_str(m, 'last_verified')
+				deprecated:               j_bool(m, 'deprecated')
+				launcher_managed:         j_bool(m, 'launcher_managed')
+				requires_launcher:        j_str(m, 'requires_launcher')
+				anti_cheat_provider:      ac_provider
+				anti_cheat_linux_support: ac_support
+				proprietary_consent_req:  consent_req
 			}
 		}
 	}
@@ -471,24 +502,29 @@ fn build_app_view(app StoreApp, snap StoreInstalledSnapshot, pol StorePolicy) St
 		allowed, reason = evaluate_store_policy(app, src, pol, false, false)
 	}
 	return StoreAppView{
-		id:                 app.id
-		name:               app.name
-		summary:            app.summary
-		summary_es:         app.summary_es
-		category:           app.category
-		featured:           app.featured
-		publisher:          app.publisher
-		icon:               app.icon
-		license:            app.license
-		is_open_source:     app.is_open_source
-		status:             app.status
-		stability:          app.stability
-		recommended_source: app.recommended_source
-		installed:          installed
-		installed_via:      via
-		policy_allowed:     allowed
-		policy_reason:      reason
-		sources:            app.sources
+		id:                       app.id
+		name:                     app.name
+		summary:                  app.summary
+		summary_es:               app.summary_es
+		category:                 app.category
+		featured:                 app.featured
+		publisher:                app.publisher
+		icon:                     app.icon
+		license:                  app.license
+		is_open_source:           app.is_open_source
+		status:                   app.status
+		stability:                app.stability
+		recommended_source:       app.recommended_source
+		installed:                installed
+		installed_via:            via
+		policy_allowed:           allowed
+		policy_reason:            reason
+		launcher_managed:         app.launcher_managed
+		requires_launcher:        app.requires_launcher
+		anti_cheat_provider:      app.anti_cheat_provider
+		anti_cheat_linux_support: app.anti_cheat_linux_support
+		proprietary_consent_req:  app.proprietary_consent_req
+		sources:                  app.sources
 	}
 }
 
@@ -639,16 +675,27 @@ pub fn store_show_result(id string) CommandResult {
 	for s in app.sources {
 		lines << '    - ${s.backend} (${s.provenance}, verified=${s.verified}): ${s.package_id} — ${s.recommended_reason}'
 	}
+	if app.launcher_managed && app.requires_launcher.len > 0 {
+		lines << '  Launcher:    ${app.requires_launcher} (launcher-managed)'
+	}
+	if app.anti_cheat_provider.len > 0 {
+		lines << '  Anti-Cheat:  ${app.anti_cheat_provider} (${app.anti_cheat_linux_support})'
+	}
 	if app.known_limitations.len > 0 {
 		lines << '  Notes:       ${app.known_limitations}'
 	}
 	return ok_result(cmd, lines.join('\n'), {
-		'id':             app.id
-		'installed':      view.installed.str()
-		'installed_via':  view.installed_via
-		'policy_allowed': view.policy_allowed.str()
-		'policy_reason':  view.policy_reason
-		'app':            json2.encode(view, escape_unicode: true)
+		'id':                       app.id
+		'installed':                view.installed.str()
+		'installed_via':            view.installed_via
+		'policy_allowed':           view.policy_allowed.str()
+		'policy_reason':            view.policy_reason
+		'launcher_managed':         app.launcher_managed.str()
+		'requires_launcher':        app.requires_launcher
+		'anti_cheat_provider':      app.anti_cheat_provider
+		'anti_cheat_linux_support': app.anti_cheat_linux_support
+		'proprietary_consent_req':  app.proprietary_consent_req.str()
+		'app':                      json2.encode(view, escape_unicode: true)
 	})
 }
 

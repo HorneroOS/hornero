@@ -12,7 +12,7 @@ import yaml
 ROOT = Path(__file__).resolve().parent.parent
 CATALOGUE = ROOT / "editions" / "catalogue.yaml"
 MATURITIES = {"planned", "experimental", "preview", "supported"}
-PROVENANCE_SOURCES = {"arch-core", "arch-extra", "arch-multilib", "aur", "vendor"}
+PROVENANCE_SOURCES = {"arch-core", "arch-extra", "arch-multilib", "aur", "vendor", "cachyos", "cachyos-eac"}
 LICENSE_CLASSES = {"open-source", "proprietary"}
 INSTALL_METHODS = {"pacman-repository", "pacman-repository-opt-in", "manual"}
 # Legacy session manager superseded by WirePlumber; it must never return to
@@ -471,20 +471,43 @@ def _gaming_application_is_proprietary(doc: dict, app_id: str) -> bool:
     )
 
 
-REQUIRED_KERNELS = {"linux", "linux-lts", "linux-zen", "linux-hardened"}
+REQUIRED_ARCH_KERNELS = {"linux", "linux-lts", "linux-zen", "linux-hardened"}
 REQUIRED_BOOTLOADERS = {"grub", "systemd-boot"}
 REQUIRED_CAPABILITIES = {"bluetooth", "printing", "openssh", "developer", "snapshots"}
+REQUIRED_PERFORMANCE_PROFILES = {
+    "balanced",
+    "performance",
+    "development",
+    "studio",
+    "gaming",
+    "competitive-gaming",
+    "battery",
+}
 FIRMWARES = {"uefi", "bios"}
 
 
 def _validate_installation_model(doc: dict, editions: object) -> list[str]:
     errors: list[str] = []
+    providers = doc.get("kernelProviders")
     kernels = doc.get("kernels")
     bootloaders = doc.get("bootloaders")
     capabilities = doc.get("capabilities")
     provenance = doc.get("installationProvenance")
-    if not isinstance(kernels, dict) or set(kernels) != REQUIRED_KERNELS:
-        errors.append("kernels must define exactly linux, linux-lts, linux-zen, and linux-hardened")
+    if not isinstance(providers, dict) or not {"arch-official", "cachyos"} <= set(providers):
+        errors.append("kernelProviders must define at least arch-official and cachyos")
+        providers = providers if isinstance(providers, dict) else {}
+    else:
+        for pid, pinfo in providers.items():
+            if not isinstance(pinfo, dict):
+                errors.append(f"kernelProvider '{pid}' must be a mapping")
+                continue
+            if not isinstance(pinfo.get("repos"), list) or not pinfo["repos"]:
+                errors.append(f"kernelProvider '{pid}' must declare non-empty repos")
+            sig = str(pinfo.get("sigLevel", ""))
+            if "Required" not in sig or "TrustAll" in sig or "Never" in sig:
+                errors.append(f"kernelProvider '{pid}' sigLevel must enforce Required signature verification")
+    if not isinstance(kernels, dict) or not REQUIRED_ARCH_KERNELS <= set(kernels):
+        errors.append("kernels must define official Arch kernels linux, linux-lts, linux-zen, and linux-hardened")
         kernels = kernels if isinstance(kernels, dict) else {}
     if not isinstance(bootloaders, dict) or set(bootloaders) != REQUIRED_BOOTLOADERS:
         errors.append("bootloaders must define exactly grub and systemd-boot")
@@ -495,11 +518,17 @@ def _validate_installation_model(doc: dict, editions: object) -> list[str]:
     if not isinstance(provenance, dict) or not provenance:
         errors.append("installationProvenance must be a non-empty mapping")
         provenance = {}
+    perf_profiles = doc.get("performanceProfiles")
+    if not isinstance(perf_profiles, dict) or set(perf_profiles) != REQUIRED_PERFORMANCE_PROFILES:
+        errors.append("performanceProfiles must define the 7 canonical profiles")
     needed: set[str] = set()
     for name, kernel in kernels.items():
         if not isinstance(kernel, dict):
             errors.append(f"kernel '{name}' must be a mapping")
             continue
+        provider = kernel.get("provider")
+        if provider not in providers:
+            errors.append(f"kernel '{name}' references unknown provider '{provider}'")
         packages = kernel.get("packages")
         if packages != [name]:
             errors.append(f"kernel '{name}' packages must be ['{name}']")
@@ -507,6 +536,20 @@ def _validate_installation_model(doc: dict, editions: object) -> list[str]:
             errors.append(f"kernel '{name}' headers must be '{name}-headers'")
         if kernel.get("maturity") not in MATURITIES:
             errors.append(f"kernel '{name}' has invalid maturity")
+        repo_level = kernel.get("repositoryLevel")
+        if not isinstance(repo_level, int) or repo_level not in (0, 1):
+            errors.append(f"kernel '{name}' repositoryLevel must be 0 or 1")
+        if provider == "arch-official" and repo_level != 0:
+            errors.append(f"arch-official kernel '{name}' must use repositoryLevel 0")
+        if provider == "cachyos" and repo_level != 1:
+            errors.append(f"cachyos kernel '{name}' must use repositoryLevel 1")
+        nvidia_mod = kernel.get("nvidiaModule")
+        if not isinstance(nvidia_mod, dict) or not {"open", "dkms", "prebuiltCachyos"} <= set(nvidia_mod):
+            errors.append(f"kernel '{name}' nvidiaModule must declare open, dkms, and prebuiltCachyos")
+        if not isinstance(kernel.get("eacSigned"), bool):
+            errors.append(f"kernel '{name}' eacSigned must be a boolean")
+        if not isinstance(kernel.get("schedExt"), bool):
+            errors.append(f"kernel '{name}' schedExt must be a boolean")
         if isinstance(packages, list):
             needed.update(p for p in packages if isinstance(p, str))
         if isinstance(kernel.get("headers"), str):
@@ -740,10 +783,15 @@ def resolve_installation(
             nvidia_module = "nvidia-open-lts"
         else:
             nvidia_module = "nvidia-open-dkms"
-        if "linux-hardened" in kernels:
+        if "linux-hardened" in kernels or "linux-cachyos-hardened" in kernels:
             warnings.append("linux-hardened with the proprietary NVIDIA driver is unsupported upstream and may fail to build or boot; prefer linux or linux-lts, or use the open kernel module at your own risk")
+        if "linux-cachyos-eac" in kernels:
+            warnings.append("linux-cachyos-eac requires matching upstream-signed NVIDIA modules (linux-cachyos-eac-nvidia-open) aligned with nvidia-utils; do not re-sign modules with sbctl")
         if len(kernels) > 1:
             warnings.append(f"multiple kernels with NVIDIA use {nvidia_module} only; never combine per-kernel NVIDIA module packages")
+    required_providers = list(dict.fromkeys(
+        kernel_map[k].get("provider", "arch-official") for k in ordered_kernels
+    ))
     provenance = doc.get("installationProvenance") or {}
     merged_provenance = dict(base.get("packageProvenance") or {})
     for package in packages:
@@ -775,6 +823,7 @@ def resolve_installation(
         "services": services,
         "espRecommendedMiB": esp,
         "kernelImages": [kernel_map[k].get("image") for k in ordered_kernels],
+        "requiredProviders": required_providers,
         "nvidiaModule": nvidia_module,
         "proprietaryOptInRequired": base.get("proprietaryOptInRequired", []),
         "planWarnings": warnings,

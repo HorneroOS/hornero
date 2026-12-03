@@ -23,9 +23,26 @@ def catalogue():
 def test_catalogue_schema_valid_and_required_maps():
     doc = catalogue()
     assert resolver.validate_catalogue(doc) == []
-    assert set(doc["kernels"]) == {"linux", "linux-lts", "linux-zen", "linux-hardened"}
+    assert {"arch-official", "cachyos"} <= set(doc["kernelProviders"])
+    assert {"linux", "linux-lts", "linux-zen", "linux-hardened"} <= set(doc["kernels"])
+    assert {
+        "linux-cachyos",
+        "linux-cachyos-lts",
+        "linux-cachyos-bore",
+        "linux-cachyos-hardened",
+        "linux-cachyos-eac",
+    } <= set(doc["kernels"])
     assert set(doc["bootloaders"]) == {"grub", "systemd-boot"}
     assert set(doc["capabilities"]) == {"bluetooth", "printing", "openssh", "developer", "snapshots"}
+    assert set(doc["performanceProfiles"]) == {
+        "balanced",
+        "performance",
+        "development",
+        "studio",
+        "gaming",
+        "competitive-gaming",
+        "battery",
+    }
 
 
 def test_default_installation_matches_legacy_plus_bluetooth_contract():
@@ -69,9 +86,38 @@ def test_dual_kernel_primary_and_fallback():
 
 
 def test_each_supported_kernel_resolves():
-    for kernel in ("linux", "linux-lts", "linux-zen", "linux-hardened"):
+    for kernel in (
+        "linux",
+        "linux-lts",
+        "linux-zen",
+        "linux-hardened",
+        "linux-cachyos",
+        "linux-cachyos-lts",
+        "linux-cachyos-bore",
+        "linux-cachyos-hardened",
+        "linux-cachyos-eac",
+    ):
         plan = resolver.resolve_installation(catalogue(), "desktop", kernels=[kernel], primary_kernel=kernel, capabilities=[])
         assert kernel in plan["packages"] and f"{kernel}-headers" in plan["packages"]
+
+
+def test_cachyos_eac_kernel_requires_cachyos_provider_and_warns_on_nvidia():
+    doc = catalogue()
+    assert doc["kernels"]["linux-cachyos-eac"]["eacSigned"] is True
+    assert doc["kernels"]["linux-cachyos-eac"]["provider"] == "cachyos"
+    assert doc["kernels"]["linux-cachyos-eac"]["repositoryLevel"] == 1
+    plan = resolver.resolve_installation(
+        doc,
+        "gaming",
+        kernels=["linux-cachyos-eac", "linux-lts"],
+        primary_kernel="linux-cachyos-eac",
+        fallback_kernel="linux-lts",
+        bootloader="systemd-boot",
+        proprietary_nvidia=True,
+    )
+    assert plan["requiredProviders"] == ["cachyos", "arch-official"]
+    assert any("linux-cachyos-eac-nvidia-open" in w for w in plan["planWarnings"])
+    assert plan["packageProvenance"]["linux-cachyos-eac"]["source"] == "cachyos-eac"
 
 
 def test_systemd_boot_requires_uefi():

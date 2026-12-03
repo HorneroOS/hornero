@@ -31,12 +31,20 @@ pub const gaming_application_ids = [
 	'vkbasalt',
 	'obs-studio',
 	'heroic-games-launcher',
+	'epic-games-launcher',
+	'fortnite',
 	'steamvr',
 ]
 
 // Proprietary or reference-only applications that a specialization must
 // never pull in silently; they need an explicit application selection.
-pub const gaming_opt_in_application_ids = ['steam', 'heroic-games-launcher', 'steamvr']
+pub const gaming_opt_in_application_ids = [
+	'steam',
+	'heroic-games-launcher',
+	'epic-games-launcher',
+	'fortnite',
+	'steamvr',
+]
 
 pub struct GamingSelection {
 pub:

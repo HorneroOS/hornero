@@ -68,9 +68,16 @@ packageSets:
       - appstream
       - fuse2
       - xdg-desktop-portal-gtk
+      - pamixer
+      - playerctl
+      - fastfetch
+      - btop
+      - cava
   compositor:hyprland:
     packages:
       - hyprland
+      - hyprlock
+      - hypridle
       - xdg-desktop-portal-hyprland
   compositor:niri:
     packages:
@@ -165,35 +172,267 @@ compositors:
     maturity: planned
     packageSet: null
     capabilities: []
+# Declarative kernel providers (single source of truth for horneroctl and
+# installer). Official Arch Linux repositories stay first-class (`default`);
+# upstream CachyOS repositories are opt-in across three strict levels without
+# introducing a Hornero-maintained kernel fork or replacing Arch userspace.
+kernelProviders:
+  arch-official:
+    title: Arch Linux Official Repositories
+    repos: [core, extra]
+    keyring: archlinux-keyring
+    sigLevel: Required DatabaseOptional
+    trustAnchor: Arch Linux Master Keys (archlinux-keyring)
+    repositoryLevel: 0
+    url: https://archlinux.org/
+    default: true
+  cachyos:
+    title: CachyOS Upstream Repositories
+    repos: [cachyos, cachyos-v3, cachyos-v4, cachyos-znver4]
+    keyring: cachyos-keyring
+    keyringPackageUrl: https://mirror.cachyos.org/repo/x86_64/cachyos/cachyos-keyring-20240331-1-any.pkg.tar.zst
+    signingKeyId: F3B607488DB35A47
+    signingKeyFingerprint: 882D848B8DB35A47
+    sigLevel: Required DatabaseOptional
+    trustAnchor: Pinned CachyOS repository signing key (F3B607488DB35A47) and cachyos-keyring verification
+    repositoryLevel: 1
+    url: https://cachyos.org/
+    default: false
+    levels:
+      1:
+        title: Kernel Integration
+        description: Allowlisted upstream CachyOS kernels, headers, matching prebuilt modules, cachyos-keyring, cachyos-mirrorlist, and EAC artifacts without replacing Arch userspace.
+        allowlistedPackages:
+          - linux-cachyos
+          - linux-cachyos-headers
+          - linux-cachyos-lts
+          - linux-cachyos-lts-headers
+          - linux-cachyos-bore
+          - linux-cachyos-bore-headers
+          - linux-cachyos-hardened
+          - linux-cachyos-hardened-headers
+          - linux-cachyos-eac
+          - linux-cachyos-eac-headers
+          - linux-cachyos-nvidia-open
+          - linux-cachyos-lts-nvidia-open
+          - linux-cachyos-bore-nvidia-open
+          - linux-cachyos-eac-nvidia-open
+          - cachyos-keyring
+          - cachyos-mirrorlist
+          - cachyos-eac-signing-key
+          - systemd-boot-cachyos-signed
+      2:
+        title: Performance Integration
+        description: Allowlisted upstream sched-ext / scheduler packages without replacing glibc, mesa, or toolchain.
+        allowlistedPackages:
+          - scx-scheds
+          - scx-tools
+          - ananicy-cpp
+          - cachyos-rate-mirrors
+      3:
+        title: Experimental Optimized Userspace
+        description: Explicit opt-in ISA-targeted repository precedence (v3/v4/znver4); requires CPU ISA verification, snapshot/backup plan, and full pacman -Syu sync.
+        optInOnly: true
+
 # Installable kernels. Every kernel auto-adds exactly its matching headers
 # package in the resolver; headers are never offered without their kernel.
 # `linux` stays the only default. Fallback is a second installed kernel the
 # bootloader can boot when the primary fails, never a separate concept.
 kernels:
   linux:
+    provider: arch-official
     packages: [linux]
     headers: linux-headers
     image: vmlinuz-linux
     maturity: supported
     default: true
+    repositoryLevel: 0
+    nvidiaModule:
+      open: nvidia-open
+      dkms: nvidia-open-dkms
+      prebuiltCachyos: null
+    eacSigned: false
+    schedExt: true
+    notes: Default Arch Linux mainline kernel with EEVDF and sched_ext support.
   linux-lts:
+    provider: arch-official
     packages: [linux-lts]
     headers: linux-lts-headers
     image: vmlinuz-linux-lts
     maturity: supported
     default: false
+    repositoryLevel: 0
+    nvidiaModule:
+      open: nvidia-open-lts
+      dkms: nvidia-open-dkms
+      prebuiltCachyos: null
+    eacSigned: false
+    schedExt: true
+    notes: Arch Linux Long Term Support fallback kernel.
   linux-zen:
+    provider: arch-official
     packages: [linux-zen]
     headers: linux-zen-headers
     image: vmlinuz-linux-zen
     maturity: supported
     default: false
+    repositoryLevel: 0
+    nvidiaModule:
+      open: nvidia-open-dkms
+      dkms: nvidia-open-dkms
+      prebuiltCachyos: null
+    eacSigned: false
+    schedExt: true
+    notes: Arch Linux Zen desktop-tuned kernel.
   linux-hardened:
+    provider: arch-official
     packages: [linux-hardened]
     headers: linux-hardened-headers
     image: vmlinuz-linux-hardened
     maturity: supported
     default: false
+    repositoryLevel: 0
+    nvidiaModule:
+      open: null
+      dkms: nvidia-open-dkms
+      prebuiltCachyos: null
+    eacSigned: false
+    schedExt: false
+    notes: Security-hardened Arch Linux kernel; proprietary NVIDIA modules are unsupported upstream.
+  linux-cachyos:
+    provider: cachyos
+    packages: [linux-cachyos]
+    headers: linux-cachyos-headers
+    image: vmlinuz-linux-cachyos
+    maturity: preview
+    default: false
+    repositoryLevel: 1
+    nvidiaModule:
+      open: linux-cachyos-nvidia-open
+      dkms: nvidia-open-dkms
+      prebuiltCachyos: linux-cachyos-nvidia-open
+    eacSigned: false
+    schedExt: true
+    notes: Upstream CachyOS BORE + sched_ext kernel consumed via Level 1 repository integration.
+  linux-cachyos-lts:
+    provider: cachyos
+    packages: [linux-cachyos-lts]
+    headers: linux-cachyos-lts-headers
+    image: vmlinuz-linux-cachyos-lts
+    maturity: preview
+    default: false
+    repositoryLevel: 1
+    nvidiaModule:
+      open: linux-cachyos-lts-nvidia-open
+      dkms: nvidia-open-dkms
+      prebuiltCachyos: linux-cachyos-lts-nvidia-open
+    eacSigned: false
+    schedExt: true
+    notes: Upstream CachyOS LTS kernel with BORE/sched_ext support.
+  linux-cachyos-bore:
+    provider: cachyos
+    packages: [linux-cachyos-bore]
+    headers: linux-cachyos-bore-headers
+    image: vmlinuz-linux-cachyos-bore
+    maturity: preview
+    default: false
+    repositoryLevel: 1
+    nvidiaModule:
+      open: linux-cachyos-bore-nvidia-open
+      dkms: nvidia-open-dkms
+      prebuiltCachyos: linux-cachyos-bore-nvidia-open
+    eacSigned: false
+    schedExt: true
+    notes: Upstream CachyOS BORE scheduler kernel variant.
+  linux-cachyos-hardened:
+    provider: cachyos
+    packages: [linux-cachyos-hardened]
+    headers: linux-cachyos-hardened-headers
+    image: vmlinuz-linux-cachyos-hardened
+    maturity: experimental
+    default: false
+    repositoryLevel: 1
+    nvidiaModule:
+      open: null
+      dkms: nvidia-open-dkms
+      prebuiltCachyos: null
+    eacSigned: false
+    schedExt: true
+    notes: Upstream CachyOS hardened kernel variant.
+  linux-cachyos-eac:
+    provider: cachyos
+    packages: [linux-cachyos-eac]
+    headers: linux-cachyos-eac-headers
+    image: vmlinuz-linux-cachyos-eac
+    maturity: experimental
+    default: false
+    repositoryLevel: 1
+    nvidiaModule:
+      open: linux-cachyos-eac-nvidia-open
+      dkms: nvidia-open-dkms
+      prebuiltCachyos: linux-cachyos-eac-nvidia-open
+    eacSigned: true
+    schedExt: true
+    notes: Upstream CachyOS EAC Linux v2 signed kernel; must preserve upstream PE/module signatures without sbctl re-signing.
+
+# Hardware-aware performance profiles (canonical across horneroctl and installer).
+performanceProfiles:
+  balanced:
+    title: Balanced
+    default: true
+    scxScheduler: null
+    powerProfile: balanced
+    systemdSlice: user.slice
+    requiresRebootForEac: false
+    fallbackScheduler: eevdf
+  performance:
+    title: Performance
+    default: false
+    scxScheduler: scx_bpfland
+    powerProfile: performance
+    systemdSlice: user.slice
+    requiresRebootForEac: false
+    fallbackScheduler: eevdf
+  development:
+    title: Development
+    default: false
+    scxScheduler: scx_rusty
+    powerProfile: balanced
+    systemdSlice: app-agents.slice
+    requiresRebootForEac: false
+    fallbackScheduler: eevdf
+  studio:
+    title: Studio
+    default: false
+    scxScheduler: scx_lavd
+    powerProfile: performance
+    systemdSlice: app-studio.slice
+    requiresRebootForEac: false
+    fallbackScheduler: eevdf
+  gaming:
+    title: Gaming
+    default: false
+    scxScheduler: scx_lavd
+    powerProfile: performance
+    systemdSlice: app-games.slice
+    requiresRebootForEac: false
+    fallbackScheduler: eevdf
+  competitive-gaming:
+    title: Competitive Gaming (EAC)
+    default: false
+    scxScheduler: scx_flash
+    powerProfile: performance
+    systemdSlice: app-games.slice
+    requiresRebootForEac: true
+    fallbackScheduler: eevdf
+  battery:
+    title: Battery
+    default: false
+    scxScheduler: scx_cosmos
+    powerProfile: power-saver
+    systemdSlice: user.slice
+    requiresRebootForEac: false
+    fallbackScheduler: eevdf
 # Bootloaders. A bootloader is only offered on firmware it can boot from:
 # systemd-boot is UEFI-only, GRUB covers UEFI and legacy BIOS. ESP sizing is
 # resolver-computed: espBaseMiB + perKernelMiB per additional kernel.
@@ -272,6 +511,16 @@ installationProvenance:
   linux-zen-headers: {source: arch-extra, sourceUrl: "https://archlinux.org/packages/extra/x86_64/linux-zen-headers/", licenses: [GPL-2.0-only], licenseClass: open-source, installMethod: pacman-repository, optional: true, support: supported}
   linux-hardened: {source: arch-extra, sourceUrl: "https://archlinux.org/packages/extra/x86_64/linux-hardened/", licenses: [GPL-2.0-only], licenseClass: open-source, installMethod: pacman-repository, optional: true, support: supported}
   linux-hardened-headers: {source: arch-extra, sourceUrl: "https://archlinux.org/packages/extra/x86_64/linux-hardened-headers/", licenses: [GPL-2.0-only], licenseClass: open-source, installMethod: pacman-repository, optional: true, support: supported}
+  linux-cachyos: {source: cachyos, sourceUrl: "https://github.com/CachyOS/linux-cachyos", licenses: [GPL-2.0-only], licenseClass: open-source, installMethod: pacman-repository-opt-in, optional: true, support: preview}
+  linux-cachyos-headers: {source: cachyos, sourceUrl: "https://github.com/CachyOS/linux-cachyos", licenses: [GPL-2.0-only], licenseClass: open-source, installMethod: pacman-repository-opt-in, optional: true, support: preview}
+  linux-cachyos-lts: {source: cachyos, sourceUrl: "https://github.com/CachyOS/linux-cachyos", licenses: [GPL-2.0-only], licenseClass: open-source, installMethod: pacman-repository-opt-in, optional: true, support: preview}
+  linux-cachyos-lts-headers: {source: cachyos, sourceUrl: "https://github.com/CachyOS/linux-cachyos", licenses: [GPL-2.0-only], licenseClass: open-source, installMethod: pacman-repository-opt-in, optional: true, support: preview}
+  linux-cachyos-bore: {source: cachyos, sourceUrl: "https://github.com/CachyOS/linux-cachyos", licenses: [GPL-2.0-only], licenseClass: open-source, installMethod: pacman-repository-opt-in, optional: true, support: preview}
+  linux-cachyos-bore-headers: {source: cachyos, sourceUrl: "https://github.com/CachyOS/linux-cachyos", licenses: [GPL-2.0-only], licenseClass: open-source, installMethod: pacman-repository-opt-in, optional: true, support: preview}
+  linux-cachyos-hardened: {source: cachyos, sourceUrl: "https://github.com/CachyOS/linux-cachyos", licenses: [GPL-2.0-only], licenseClass: open-source, installMethod: pacman-repository-opt-in, optional: true, support: experimental}
+  linux-cachyos-hardened-headers: {source: cachyos, sourceUrl: "https://github.com/CachyOS/linux-cachyos", licenses: [GPL-2.0-only], licenseClass: open-source, installMethod: pacman-repository-opt-in, optional: true, support: experimental}
+  linux-cachyos-eac: {source: cachyos-eac, sourceUrl: "https://wiki.cachyos.org/configuration/gaming/#easy-anti-cheat-eac-support", licenses: [GPL-2.0-only], licenseClass: open-source, installMethod: pacman-repository-opt-in, optional: true, support: experimental}
+  linux-cachyos-eac-headers: {source: cachyos-eac, sourceUrl: "https://wiki.cachyos.org/configuration/gaming/#easy-anti-cheat-eac-support", licenses: [GPL-2.0-only], licenseClass: open-source, installMethod: pacman-repository-opt-in, optional: true, support: experimental}
   grub: {source: arch-core, sourceUrl: "https://archlinux.org/packages/core/x86_64/grub/", licenses: [GPL-3.0-or-later], licenseClass: open-source, installMethod: pacman-repository, optional: false, support: supported}
   efibootmgr: {source: arch-core, sourceUrl: "https://archlinux.org/packages/core/x86_64/efibootmgr/", licenses: [GPL-2.0-or-later], licenseClass: open-source, installMethod: pacman-repository, optional: false, support: supported}
   bluez: {source: arch-extra, sourceUrl: "https://archlinux.org/packages/extra/x86_64/bluez/", licenses: [GPL-2.0-or-later], licenseClass: open-source, installMethod: pacman-repository, optional: true, support: supported}
@@ -343,6 +592,8 @@ editions:
     role: gaming-workstation
     extends: desktop
     packageSets: [gaming]
+    defaultPerformanceProfile: gaming
+    recommendedPerformanceProfiles: [gaming, competitive-gaming]
     compositor:
       inherit: desktop
 desktopProvenance:
@@ -1002,6 +1253,8 @@ gamingApplications:
   vkbasalt: {title: vkBasalt, packages: [vkbasalt, lib32-vkbasalt]}
   obs-studio: {title: OBS Studio, packages: [obs-studio]}
   heroic-games-launcher: {title: Heroic Games Launcher, packages: [], availability: reference-only}
+  epic-games-launcher: {title: Epic Games Launcher, packages: [], availability: reference-only, proprietaryConsentRequired: true, notes: "Proprietary Epic Games storefront/launcher; guided setup via catalog/apps.v1.json, never bundled or auto-installed."}
+  fortnite: {title: Fortnite, packages: [], availability: reference-only, launcherManaged: true, requiresLauncher: epic-games-launcher, antiCheat: eac-linux-v2, proprietaryConsentRequired: true, notes: "Launcher-managed proprietary title requiring Epic Games account and upstream Easy Anti-Cheat Linux v2 acceptance."}
   steamvr: {title: SteamVR, packages: [], availability: reference-only, experimental: true}
 
 gamingSpecializations:

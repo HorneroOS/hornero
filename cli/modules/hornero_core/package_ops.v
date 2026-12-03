@@ -243,6 +243,67 @@ pub fn package_upgrade_report(opts PackageUpgradeOptions) CommandResult {
 	return fail_result('package upgrade', 'backend failed (exit ${rep.exit_code}):\n${rep.output}')
 }
 
+// package_repair_report implements `package repair` (privileged):
+// coherent full-upgrade repair (`pacman -Syu` + `mkinitcpio -P` + bootloader
+// sync when applicable). Never performs partial upgrades.
+pub fn package_repair_report(opts PackageUpgradeOptions) CommandResult {
+	cmd := 'package repair'
+	if !opts.yes && !opts.dry_run {
+		return fail_result(cmd, 'refusing to run coherent system repair without --yes (preview with --dry-run).\nExample: horneroctl package repair --dry-run')
+	}
+	pkexec, elev_err := resolve_pkexec_for_exec(cmd, 'repair', 'horneroctl package repair --yes',
+		opts.dry_run)
+	if err_res := elev_err {
+		return err_res
+	}
+	pacman := pacman_or_fail('repair', opts.dry_run) or { return fail_result(cmd, err.msg()) }
+	boot_dir := os.getenv_opt('HORNERO_BOOT_DIR') or { '/boot' }
+	bootloader := detect_bootloader_kind(boot_dir)
+	mk_prog := find_on_path('mkinitcpio')
+	mk_bin := if mk_prog.len > 0 { mk_prog } else { 'mkinitcpio' }
+	pac_prog, pac_args := build_privileged_exec(pkexec, pacman, ['-Syu'])
+	mk_exec, mk_args := build_privileged_exec(pkexec, mk_bin, ['-P'])
+	mut planned := [
+		command_line(pac_prog, pac_args),
+		command_line(mk_exec, mk_args),
+	]
+	if bootloader == 'grub' {
+		gb := find_on_path('grub-mkconfig')
+		gb_bin := if gb.len > 0 { gb } else { 'grub-mkconfig' }
+		g_prog, g_args := build_privileged_exec(pkexec, gb_bin, ['-o', '${boot_dir}/grub/grub.cfg'])
+		planned << command_line(g_prog, g_args)
+	}
+	if opts.dry_run {
+		return ok_result(cmd, 'Dry run coherent repair (full sync, never partial upgrade):\n  - ${planned.join('\n  - ')}',
+			{
+				'dry_run':       'true'
+				'bootloader':    bootloader
+				'command_line':  planned.join(' && ')
+				'rollback_mode': recovery_rollback_mode(recovery_probe())
+			})
+	}
+	blocker := upgrade_preflight_blocker()
+	if blocker.len > 0 {
+		return fail_result(cmd, 'preflight refused: ${blocker}')
+	}
+	rep := run_exec(ExecSpec{
+		prog: pac_prog
+		args: pac_args
+	})
+	record_update_history('repair', rep.ok, rep.command_line)
+	if !rep.ok {
+		if elev_fail := pkexec_failure_result(cmd, 'horneroctl package repair --yes', rep) {
+			return elev_fail
+		}
+		return fail_result(cmd, 'repair pacman -Syu failed (exit ${rep.exit_code}):\n${rep.output}')
+	}
+	return ok_result(cmd, 'Coherent full-upgrade sync completed.\n${rep.output}', {
+		'command_line':  planned.join(' && ')
+		'bootloader':    bootloader
+		'rollback_mode': recovery_rollback_mode(recovery_probe())
+	})
+}
+
 // DepEntry is one pinned dependency: the command to probe plus the
 // package that provides it (repo `pkg`, or AUR-only `aur`).
 struct DepEntry {

@@ -80,3 +80,19 @@ fn test_recovery_checks_ready_probe_passes_without_restore_claim() {
 	// Readiness probes never claim a restore was proven.
 	assert result.message.contains('not proof')
 }
+
+fn test_recovery_rollback_mode_distinguishes_systemd_boot_vs_grub_btrfs() {
+	mut sd := ready_probe()
+	sd.bootloader = 'systemd-boot'
+	sd.snap_pac_present = true
+	sd.fallback_kernel_present = true
+	assert recovery_rollback_mode(sd) == 'snapper-systemd-boot'
+	sd_res := recovery_doctor_result_from(sd)
+	assert sd_res.data['rollback_mode'] == 'snapper-systemd-boot'
+	assert sd_res.message.contains('grub-btrfs does not apply to systemd-boot')
+
+	mut gr := ready_probe()
+	gr.bootloader = 'grub'
+	gr.grub_btrfs_present = true
+	assert recovery_rollback_mode(gr) == 'grub-btrfs'
+}

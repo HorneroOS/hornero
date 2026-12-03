@@ -15,7 +15,7 @@ Commands:
   shell         Desktop shell integration (status, ipc, preset, lifecycle, logs)
   appearance    Hornero Signal appearance (status, sync, doctor, theme, personality, scheme, colors, night-mode, gtk, hyprlock)
   config        Configuration paths, values, validation, snapshots
-  package       System packages (check, updates, status, upgrade, deps)
+  package       System packages (check, updates, status, upgrade, repair, deps)
   update        Unified system update orchestrator (repo, AUR, Flatpak, Btrfs snapshots)
   backup        Config backups (list, schedule, create, restore)
   power         Session power actions (lock, suspend, reboot, shutdown, logout, status)
@@ -38,6 +38,11 @@ Commands:
   studio        Studio selection state and read-only diagnostics (doctor, selection, routing)
   gaming        Gaming readiness diagnostics (doctor, launch-options)
   recovery      OS recovery readiness diagnostics (doctor)
+  kernel        Kernel provider manager (list, status, recommend, plan, install, switch, remove, migrate)
+  repo          3-level CachyOS repository integration & SigLevel verification (status, plan, apply, remove-provider)
+  perf          Performance profiles & sched-ext/SCX scheduler controls (status, list, set, scheduler)
+  security      Read-only Secure Boot, TPM 2.0, LUKS PCR 7 & EAC Linux v2 diagnostics (status, probe, eac-check, plan)
+  boot          UEFI boot status, loader entries & isolated EAC entry planning (status, entries, eac-plan)
   assistant     Optional Hermes AI assistant (status, enable, disable, tools, knowledge, ask, stop)
   agent         Agent registry (list, status, doctor, default, launch proposal)
   github        GitHub activity via gh (status, stats, inbox, refresh, export)
@@ -1065,12 +1070,14 @@ Examples:
 '
 		}
 		'package' {
-			return 'Usage: horneroctl package <check|updates|upgrade|deps> [options]
+			return 'Usage: horneroctl package <check|updates|status|upgrade|repair|deps|history> [options]
 
   check [--dry-run]   List repository and AUR updates (read-only)
   updates [--dry-run] Count repository and AUR updates (read-only)
   upgrade [--dry-run|--yes]
                       Full system upgrade via polkit (needs --yes)
+  repair [--dry-run|--yes]
+                      Coherent full-upgrade sync + mkinitcpio + bootloader sync (needs --yes)
   deps [--compositor <hyprland|niri>] [--optional]
                       Check the selected compositor and common dependencies
   deps --install [--compositor <hyprland|niri>] [--optional] [--dry-run|--yes]
@@ -2694,6 +2701,181 @@ Examples:
   horneroctl presenter export --scenario introducing-horneroos --output ./bundles --yes
 '
 		}
+		'kernel' {
+			return 'Usage: horneroctl kernel <list|status|recommend|plan|install|switch|remove|migrate> [options]
+
+Canonical multi-provider kernel manager (Arch Official + opt-in CachyOS Level 1).
+Never removes the currently running kernel or the last bootable kernel.
+
+  list                        List installed & catalogued kernels
+  status                      Show running kernel, bootloader, fallback, NVIDIA & recovery mode
+  recommend [--mode MODE]     Hardware-aware kernel recommendation
+  plan <install|switch|remove> <id> [--next-boot]
+                              Preview full transaction plan (NVIDIA ABI & ESP checks)
+  install <id> [--dry-run|--yes]
+                              Full sync install (pacman -Syu --needed)
+  switch <id> [--next-boot] [--dry-run|--yes]
+                              Set default or one-shot next-boot kernel
+  remove <id> [--dry-run|--yes]
+                              Safely remove a non-running fallback kernel
+  migrate [--target <id>] [--dry-run|--yes]
+                              Reversible existing-install migration plan
+
+Examples:
+  horneroctl kernel list --json
+  horneroctl kernel status --json
+  horneroctl kernel recommend --mode gaming --json
+  horneroctl kernel plan install linux-cachyos-eac --json
+  horneroctl kernel install linux-lts --dry-run
+  horneroctl kernel switch linux-lts --next-boot --dry-run
+  horneroctl kernel remove linux-lts --dry-run
+  horneroctl kernel migrate --target linux-cachyos --dry-run
+'
+		}
+		'kernel list' {
+			return 'Usage: horneroctl kernel list [--json]\n\nList installed and catalogued Arch/CachyOS kernels.\n\nExamples:\n  horneroctl kernel list\n  horneroctl kernel list --json\n'
+		}
+		'kernel status' {
+			return 'Usage: horneroctl kernel status [--json]\n\nShow running kernel, bootloader, fallback presence, and NVIDIA coherence.\n\nExamples:\n  horneroctl kernel status\n  horneroctl kernel status --json\n'
+		}
+		'kernel recommend' {
+			return 'Usage: horneroctl kernel recommend [--mode <balanced|performance|development|studio|gaming|competitive-gaming|battery>] [--json]\n\nRecommend a kernel based on hardware and workload mode.\n\nExamples:\n  horneroctl kernel recommend --mode gaming\n  horneroctl kernel recommend --mode competitive-gaming --json\n'
+		}
+		'kernel plan' {
+			return 'Usage: horneroctl kernel plan <install|switch|remove> <kernel-id> [--next-boot] [--json]\n\nPreview full kernel transaction plan including NVIDIA ABI coherence and ESP space.\n\nExamples:\n  horneroctl kernel plan install linux-lts\n  horneroctl kernel plan remove linux-lts --json\n'
+		}
+		'kernel install' {
+			return 'Usage: horneroctl kernel install <kernel-id> [--dry-run|--yes] [--json]\n\nFull sync install via pkexec pacman -Syu --needed.\n\nExamples:\n  horneroctl kernel install linux-lts --dry-run\n'
+		}
+		'kernel switch' {
+			return 'Usage: horneroctl kernel switch <kernel-id> [--next-boot] [--dry-run|--yes] [--json]\n\nSwitch default or one-shot next-boot kernel.\n\nExamples:\n  horneroctl kernel switch linux-lts --next-boot --dry-run\n'
+		}
+		'kernel remove' {
+			return 'Usage: horneroctl kernel remove <kernel-id> [--dry-run|--yes] [--json]\n\nSafely remove a kernel (refuses running or last bootable kernel).\n\nExamples:\n  horneroctl kernel remove linux-lts --dry-run\n'
+		}
+		'kernel migrate' {
+			return 'Usage: horneroctl kernel migrate [--target <kernel-id>] [--dry-run|--yes] [--json]\n\nReversible migration plan preserving mkinitcpio hooks and fallback kernels.\n\nExamples:\n  horneroctl kernel migrate --target linux-cachyos --dry-run\n'
+		}
+		'repo' {
+			return 'Usage: horneroctl repo <status|plan|apply|remove-provider> [options]
+
+3-level CachyOS repository integration with SigLevel enforcement,
+cachyos-keyring trust verification, and [chaotic-aur] overlap detection.
+
+  status                                 Inspect pacman.conf, SigLevel, CPU ISA & overlaps
+  plan <level1|level2|level3|disable> [--isa auto|base|v3|v4|znver4]
+                                         Preview repository integration plan
+  apply <level1|level2|level3> [--isa ...] [--dry-run|--yes]
+                                         Apply repository integration & full sync
+  remove-provider cachyos [--dry-run|--yes]
+                                         Safely remove CachyOS provider after Arch fallback check
+
+Examples:
+  horneroctl repo status --json
+  horneroctl repo plan level1 --json
+  horneroctl repo apply level1 --dry-run
+  horneroctl repo remove-provider cachyos --dry-run
+'
+		}
+		'repo status' {
+			return 'Usage: horneroctl repo status [--json]\n\nInspect pacman.conf, SigLevel, CPU ISA, and repository overlaps.\n\nExamples:\n  horneroctl repo status --json\n'
+		}
+		'repo plan' {
+			return 'Usage: horneroctl repo plan <level1|level2|level3|disable> [--isa auto|base|v3|v4|znver4] [--json]\n\nPreview 3-level CachyOS repository plan.\n\nExamples:\n  horneroctl repo plan level1 --isa auto\n'
+		}
+		'repo apply' {
+			return 'Usage: horneroctl repo apply <level1|level2|level3> [--isa auto|base|v3|v4|znver4] [--dry-run|--yes] [--json]\n\nApply repository integration with full pacman -Syu.\n\nExamples:\n  horneroctl repo apply level1 --dry-run\n'
+		}
+		'repo remove-provider' {
+			return 'Usage: horneroctl repo remove-provider cachyos [--dry-run|--yes] [--json]\n\nSafely remove CachyOS provider after verifying Arch fallback kernel.\n\nExamples:\n  horneroctl repo remove-provider cachyos --dry-run\n'
+		}
+		'perf' {
+			return 'Usage: horneroctl perf <status|list|set|scheduler> [options]
+
+Hardware-aware performance profiles (balanced, performance, development,
+studio, gaming, competitive-gaming, battery) and sched-ext/SCX control
+with single-scheduler exclusivity and native EEVDF fallback.
+
+  status                                   Show active profile, SCX state, power profile & conflicts
+  list                                     List all 7 performance profiles
+  set <profile> [--dry-run|--yes]          Apply profile (separating runtime vs reboot-required)
+  scheduler <list|status|set|disable> ...  Manage SCX scheduler or restore native EEVDF
+
+Examples:
+  horneroctl perf status --json
+  horneroctl perf list --json
+  horneroctl perf set gaming --dry-run
+  horneroctl perf scheduler disable --dry-run
+'
+		}
+		'perf status' {
+			return 'Usage: horneroctl perf status [--json]\n\nShow active performance profile, SCX scheduler state, and daemon exclusivity.\n\nExamples:\n  horneroctl perf status --json\n'
+		}
+		'perf list' {
+			return 'Usage: horneroctl perf list [--json]\n\nList all 7 canonical Hornero performance profiles.\n\nExamples:\n  horneroctl perf list --json\n'
+		}
+		'perf set' {
+			return 'Usage: horneroctl perf set <balanced|performance|development|studio|gaming|competitive-gaming|battery> [--dry-run|--yes] [--json]\n\nApply runtime profile changes and report any reboot-required kernel steps.\n\nExamples:\n  horneroctl perf set gaming --dry-run\n'
+		}
+		'perf scheduler' {
+			return 'Usage: horneroctl perf scheduler <list|status|set|disable> [name] [--dry-run|--yes] [--json]\n\nManage sched-ext (SCX) scheduler or fall back to native Linux EEVDF.\n\nExamples:\n  horneroctl perf scheduler list\n  horneroctl perf scheduler disable --dry-run\n'
+		}
+		'security' {
+			return 'Usage: horneroctl security <status|probe|eac-check|plan> [options]
+
+Read-only Secure Boot, TPM 2.0, LUKS PCR 7 recovery preflight, and
+upstream CachyOS EAC Linux v2 signature diagnostics. Never clears TPM,
+never wipes firmware keys, and enforces strict no-resign policy.
+
+  status                    Classify readiness (ready|unsupported|firmware-action|reboot-required|unverified)
+  probe                     Alias for read-only security probe
+  eac-check                 Verify EAC Linux v2 artifacts and strict no-resign sbctl DB check
+  plan [--mode M]           Read-only Secure Boot & EAC configuration plan (standard|eac|dual-boot)
+
+Examples:
+  horneroctl security status --json
+  horneroctl security eac-check --json
+  horneroctl security plan --mode eac --json
+'
+		}
+		'security status' {
+			return 'Usage: horneroctl security status [--json]\n\nRead-only Secure Boot, TPM 2.0, LUKS PCR 7, and EAC readiness probe.\n\nExamples:\n  horneroctl security status --json\n'
+		}
+		'security probe' {
+			return 'Usage: horneroctl security probe [--json]\n\nRead-only Secure Boot and TPM 2.0 probe.\n\nExamples:\n  horneroctl security probe --json\n'
+		}
+		'security eac-check' {
+			return 'Usage: horneroctl security eac-check [--json]\n\nFail-closed verification of EAC Linux v2 artifacts and sbctl no-resign policy.\n\nExamples:\n  horneroctl security eac-check --json\n'
+		}
+		'security plan' {
+			return 'Usage: horneroctl security plan [--mode <standard|eac|dual-boot>] [--json]\n\nBuild read-only Secure Boot & EAC plan preserving Microsoft/OEM/user keys.\n\nExamples:\n  horneroctl security plan --mode eac --json\n'
+		}
+		'boot' {
+			return 'Usage: horneroctl boot <status|entries|eac-plan> [--dry-run] [--json]
+
+UEFI bootloader inspection and isolated Competitive Gaming EAC boot entry plan.
+Never chainloads systemd-boot-cachyos-signed from unsigned GRUB and never
+overwrites BOOTX64.EFI, GRUB, or Windows Boot Manager.
+
+  status      Show bootloader, UEFI/Secure Boot state, and dual-boot status
+  entries     List readable loader entries
+  eac-plan    Build isolated UEFI NVRAM entry plan for HorneroOS Competitive Gaming (EAC Linux v2)
+
+Examples:
+  horneroctl boot status --json
+  horneroctl boot entries --json
+  horneroctl boot eac-plan --dry-run --json
+'
+		}
+		'boot status' {
+			return 'Usage: horneroctl boot status [--json]\n\nShow bootloader and UEFI Secure Boot status.\n\nExamples:\n  horneroctl boot status --json\n'
+		}
+		'boot entries' {
+			return 'Usage: horneroctl boot entries [--json]\n\nList systemd-boot loader entries.\n\nExamples:\n  horneroctl boot entries --json\n'
+		}
+		'boot eac-plan' {
+			return 'Usage: horneroctl boot eac-plan [--dry-run] [--json]\n\nPlan isolated Competitive Gaming (EAC Linux v2) UEFI NVRAM boot entry.\n\nExamples:\n  horneroctl boot eac-plan --dry-run --json\n'
+		}
 		else {
 			return ''
 		}
@@ -2703,7 +2885,7 @@ Examples:
 pub fn bash_completion() string {
 	return '# horneroctl bash completion
 _horneroctl_completions() {
-  local cur cmds="version doctor compositor shell appearance config package update backup power lock hypr displays plugin hardware audio bluetooth completion welcome mode wallpaper capture apps store system assistant studio gaming recovery agent github profile nest playground presenter help"
+  local cur cmds="version doctor compositor shell appearance config package update backup power lock hypr displays plugin hardware audio bluetooth completion welcome mode wallpaper capture apps store system assistant studio gaming recovery kernel repo perf security boot agent github profile nest playground presenter help"
   cur="\${COMP_WORDS[COMP_CWORD]}"
   if [ \$COMP_CWORD -eq 1 ]; then
     COMPREPLY=(\$(compgen -W "\$cmds" -- "\$cur"))
@@ -2717,7 +2899,7 @@ pub fn zsh_completion() string {
 	return '#compdef horneroctl
 _horneroctl() {
   local -a cmds
-	cmds=(version doctor compositor shell appearance config package update backup power lock hypr displays plugin hardware audio bluetooth completion welcome mode wallpaper capture apps store system assistant studio gaming recovery agent github profile nest playground presenter help)
+	cmds=(version doctor compositor shell appearance config package update backup power lock hypr displays plugin hardware audio bluetooth completion welcome mode wallpaper capture apps store system assistant studio gaming recovery kernel repo perf security boot agent github profile nest playground presenter help)
   _describe "command" cmds
 }
 _horneroctl
@@ -2752,6 +2934,11 @@ complete -c horneroctl -f -n __fish_use_subcommand -a system -d "Installed editi
 complete -c horneroctl -f -n __fish_use_subcommand -a studio -d "Studio selection and diagnostics"
 complete -c horneroctl -f -n __fish_use_subcommand -a gaming -d "Gaming readiness diagnostics"
 complete -c horneroctl -f -n __fish_use_subcommand -a recovery -d "OS recovery readiness diagnostics"
+complete -c horneroctl -f -n __fish_use_subcommand -a kernel -d "Kernel provider manager"
+complete -c horneroctl -f -n __fish_use_subcommand -a repo -d "3-level CachyOS repository integration"
+complete -c horneroctl -f -n __fish_use_subcommand -a perf -d "Performance profiles and sched-ext/SCX"
+complete -c horneroctl -f -n __fish_use_subcommand -a security -d "Secure Boot, TPM 2.0, and EAC diagnostics"
+complete -c horneroctl -f -n __fish_use_subcommand -a boot -d "UEFI boot and isolated EAC entry planning"
 complete -c horneroctl -f -n __fish_use_subcommand -a agent -d "Agent registry"
 complete -c horneroctl -f -n __fish_use_subcommand -a github -d "GitHub activity via gh"
 complete -c horneroctl -f -n __fish_use_subcommand -a profile -d "Workspace profiles and snapshots"

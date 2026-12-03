@@ -40,6 +40,46 @@ def test_canonical_catalog_invariants():
     assert chatgpt["recommended_source"] == "vendor_repo"
     assert chatgpt["sources"][0]["provenance"] == "vendor_official"
 
+    epic = apps["epic-games-launcher"]
+    assert epic["is_open_source"] is False
+    assert epic["requires_account"] is True
+    assert epic["proprietary_consent"]["required"] is True
+    assert epic["recommended_source"] == "guided"
+    assert epic["featured"] is False
+
+    fortnite = apps["fortnite"]
+    assert fortnite["is_open_source"] is False
+    assert fortnite["requires_account"] is True
+    assert fortnite["launcher_managed"] is True
+    assert fortnite["requires_launcher"] == "epic-games-launcher"
+    assert fortnite["anti_cheat"]["provider"] == "Easy Anti-Cheat"
+    assert fortnite["anti_cheat"]["linux_support"] == "proton-eac-v2"
+    assert fortnite["anti_cheat"]["requires_secure_boot"] is True
+    assert fortnite["anti_cheat"]["requires_signed_kernel"] is True
+    assert fortnite["proprietary_consent"]["required"] is True
+
+    profiles = {p["id"]: p for p in doc["profiles"]}
+    assert "epic-games-launcher" in profiles["gaming"]["proprietaryOptIn"]
+    assert "fortnite" in profiles["gaming"]["proprietaryOptIn"]
+    assert "epic-games-launcher" not in profiles["gaming"]["apps"]
+    assert "fortnite" not in profiles["gaming"]["apps"]
+
+
+def test_validator_rejects_broken_launcher_managed_and_consent(tmp_path):
+    doc = json.loads((ROOT / "catalog" / "apps.v1.json").read_text(encoding="utf-8"))
+    bad = copy.deepcopy(doc)
+    for a in bad["apps"]:
+        if a["id"] == "fortnite":
+            a["requires_launcher"] = "nonexistent-launcher"
+            a["proprietary_consent"]["terms_url"] = "https://example.com"
+        if a["id"] == "firefox":
+            a["launcher_managed"] = True
+    p = tmp_path / "bad-launcher.json"
+    p.write_text(json.dumps(bad), encoding="utf-8")
+    errors = validator.validate_catalog(catalog_path=p)
+    assert any("requires_launcher references unknown app id" in e for e in errors)
+    assert any("firefox: launcher_managed=true requires requires_launcher" in e for e in errors)
+
 
 def test_validator_rejects_bad_claude_or_http_or_shell_meta(tmp_path):
     doc = json.loads((ROOT / "catalog" / "apps.v1.json").read_text(encoding="utf-8"))

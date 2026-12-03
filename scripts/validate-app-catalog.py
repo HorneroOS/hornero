@@ -138,6 +138,24 @@ def validate_catalog(catalog_path: Path = DEFAULT_CATALOG, schema_path: Path = D
                 if s.get("backend") == "aur" and s.get("provenance") != "community_package":
                     errors.append("claude-desktop: AUR source must stay community_package")
 
+        if app.get("launcher_managed"):
+            req_launcher = app.get("requires_launcher")
+            if not isinstance(req_launcher, str) or not req_launcher:
+                errors.append(f"{aid}: launcher_managed=true requires requires_launcher")
+        prop_consent = app.get("proprietary_consent")
+        if isinstance(prop_consent, dict):
+            terms_url = prop_consent.get("terms_url", "")
+            if not isinstance(terms_url, str) or not terms_url.startswith("https://"):
+                errors.append(f"{aid}: proprietary_consent.terms_url must be an https:// URL")
+            if prop_consent.get("required") is True and app.get("is_open_source"):
+                errors.append(f"{aid}: proprietary_consent.required=true cannot be set on an open-source app")
+
+    for app in apps:
+        aid = app.get("id", "")
+        req_launcher = app.get("requires_launcher")
+        if isinstance(req_launcher, str) and req_launcher and req_launcher not in app_map:
+            errors.append(f"{aid}: requires_launcher references unknown app id {req_launcher!r}")
+
     for col in doc.get("collections", []):
         for aid in col.get("apps", []):
             if aid not in app_map:

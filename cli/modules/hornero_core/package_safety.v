@@ -119,6 +119,11 @@ pub fn upgrade_preflight_warnings() []string {
 	if free_kb >= 512 * 1024 && free_kb < 2 * 1024 * 1024 {
 		warnings << 'low free space on /: ${free_kb / 1024} MiB available'
 	}
+	boot_dir := os.getenv_opt('HORNERO_BOOT_DIR') or { '/boot' }
+	esp_kb := free_space_kb(boot_dir)
+	if esp_kb >= 0 && esp_kb < 96 * 1024 {
+		warnings << 'low free space on ${boot_dir}: ${esp_kb / 1024} MiB available (kernel upgrades need ESP headroom)'
+	}
 	return warnings
 }
 

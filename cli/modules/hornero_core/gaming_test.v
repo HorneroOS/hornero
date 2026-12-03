@@ -301,6 +301,10 @@ fn test_gaming_ids_cover_catalogue_model() {
 	assert 'vr' in gaming_specialization_ids
 	assert 'steam' in gaming_application_ids
 	assert 'steam' in gaming_opt_in_application_ids
+	assert 'epic-games-launcher' in gaming_application_ids
+	assert 'fortnite' in gaming_application_ids
+	assert 'epic-games-launcher' in gaming_opt_in_application_ids
+	assert 'fortnite' in gaming_opt_in_application_ids
 }
 
 fn test_lts_fallback_from_names() {
