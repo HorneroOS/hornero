@@ -6,6 +6,7 @@ const hx_input_root = '/tmp/hx-input-test'
 
 fn input_test_setup() {
 	os.mkdir_all(hx_input_root + '/bin') or { assert false }
+	os.mkdir_all(hx_input_root + '/config') or { assert false }
 	os.write_file(hx_input_root + '/bin/hyprctl', '#!/bin/sh\nprintf "%s\\n" "$*" >> ' +
 		hx_input_root + '/calls\n' +
 		'if [ "$1" = "getoption" ]; then\n' +
@@ -20,12 +21,14 @@ fn input_test_setup() {
 	os.chmod(hx_input_root + '/bin/hyprctl', 0o755) or { assert false }
 	os.rm(hx_input_root + '/calls') or {}
 	os.setenv('HORNERO_HYPRCTL_BIN', hx_input_root + '/bin/hyprctl', true)
+	os.setenv('XDG_CONFIG_HOME', hx_input_root + '/config', true)
 	os.setenv('HORNERO_HYPR_INPUT_STATE_FILE', hx_input_root + '/current', true)
 	os.rm(hx_input_root + '/current') or {}
 }
 
 fn input_test_teardown() {
 	os.unsetenv('HORNERO_HYPRCTL_BIN')
+	os.unsetenv('XDG_CONFIG_HOME')
 	os.unsetenv('HORNERO_HYPR_INPUT_STATE_FILE')
 	os.rmdir_all(hx_input_root) or {}
 }
@@ -118,5 +121,39 @@ fn test_input_apply_dry_run_previews_without_persisting() {
 	assert rep.ok, rep.message
 	assert rep.message.contains('keyword input:sensitivity 0.1')
 	assert !os.is_file(hx_input_root + '/current')
+	input_test_teardown()
+}
+
+fn test_input_apply_uses_lua_eval_and_parses_bool_touchpad_options() {
+	input_test_setup()
+	os.mkdir_all(hx_input_root + '/config/hypr') or { assert false }
+	os.write_file(hx_input_root + '/config/hypr/hyprland.lua', 'hl.config({})\n') or {
+		assert false
+	}
+	os.write_file(hx_input_root + '/bin/hyprctl', '#!/bin/sh\nprintf "%s\\n" "$*" >> ' +
+		hx_input_root + '/calls\n' +
+		'if [ "$1" = "getoption" ]; then\n' +
+		'  case "$2" in\n' +
+		'    input:touchpad:natural_scroll) echo \'{"bool": true}\' ;;\n' +
+		'    input:touchpad:tap-to-click) echo \'{"bool": false}\' ;;\n' +
+		'  esac\nfi\nexit 0\n') or { assert false }
+	status := input_status_report()
+	assert status.data['natural_scroll'] == 'true'
+	assert status.data['tap_to_click'] == 'false'
+	rep := input_apply_report(InputApplyOptions{
+		settings: InputSettings{
+			sensitivity:    0.25
+			accel_profile:  'flat'
+			repeat_rate:    50
+			repeat_delay:   300
+			natural_scroll: true
+			tap_to_click:   false
+		}
+		yes:      true
+	})
+	assert rep.ok, rep.message
+	calls := os.read_file(hx_input_root + '/calls') or { '' }
+	assert calls.contains('eval hl.config({input={sensitivity=0.25, accel_profile="flat", repeat_rate=50, repeat_delay=300, touchpad={natural_scroll=true, tap_to_click=false}}})')
+	assert !calls.contains('keyword ')
 	input_test_teardown()
 }

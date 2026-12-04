@@ -128,14 +128,18 @@ fn input_live(bin string) InputSettings {
 	raw_input_touchpad_natural_scroll := input_live_str(bin, 'input:touchpad:natural_scroll')
 	if raw_input_touchpad_natural_scroll.len > 0 {
 		m := json2_decode_map(raw_input_touchpad_natural_scroll)
-		if 'int' in m {
+		if 'bool' in m {
+			s.natural_scroll = json2_bool(m, 'bool')
+		} else if 'int' in m {
 			s.natural_scroll = json2_f64(m, 'int') != 0
 		}
 	}
 	raw_input_touchpad_tap_to_click := input_live_str(bin, 'input:touchpad:tap-to-click')
 	if raw_input_touchpad_tap_to_click.len > 0 {
 		m := json2_decode_map(raw_input_touchpad_tap_to_click)
-		if 'int' in m {
+		if 'bool' in m {
+			s.tap_to_click = json2_bool(m, 'bool')
+		} else if 'int' in m {
 			s.tap_to_click = json2_f64(m, 'int') != 0
 		}
 	}
@@ -174,6 +178,14 @@ pub fn input_status_report() CommandResult {
 	return ok_result('hypr input status', lines.join('\n'), data)
 }
 
+fn input_lua_expression(s InputSettings) string {
+	mut sens := '${s.sensitivity:.2f}'.trim_right('0').trim_right('.')
+	if sens.len == 0 || sens == '-' {
+		sens = '0'
+	}
+	return 'hl.config({input={sensitivity=${sens}, accel_profile=${hypr_lua_string(s.accel_profile)}, repeat_rate=${s.repeat_rate}, repeat_delay=${s.repeat_delay}, touchpad={natural_scroll=${s.natural_scroll}, tap_to_click=${s.tap_to_click}}}})'
+}
+
 pub fn input_apply_report(opts InputApplyOptions) CommandResult {
 	if !input_settings_valid(opts.settings) {
 		return fail_result('hypr input set', 'input settings out of bounds (sensitivity -1.0..1.0, accel adaptive|flat, repeat_rate 1-100, repeat_delay 100-2000).\nExample: horneroctl hypr input set --sensitivity 0.2 --dry-run')
@@ -185,10 +197,16 @@ pub fn input_apply_report(opts InputApplyOptions) CommandResult {
 		return fail_result('hypr input set', err.msg())
 	}
 	s := opts.settings
+	use_lua := hypr_lua_config_enabled()
+	lua_expr := input_lua_expression(s)
 	pairs := input_keyword_pairs(s)
 	mut previews := []string{}
-	for pr in pairs {
-		previews << command_line(bin, ['keyword', pr[0], pr[1]])
+	if use_lua {
+		previews << command_line(bin, ['eval', lua_expr])
+	} else {
+		for pr in pairs {
+			previews << command_line(bin, ['keyword', pr[0], pr[1]])
+		}
 	}
 	if opts.dry_run {
 		mut lines := ['would apply input settings:']
@@ -200,13 +218,22 @@ pub fn input_apply_report(opts InputApplyOptions) CommandResult {
 		data['dry_run'] = 'true'
 		return ok_result('hypr input set', lines.join('\n'), data)
 	}
-	for pr in pairs {
-		rep := run_exec(ExecSpec{
-			prog: bin
-			args: ['keyword', pr[0], pr[1]]
-		})
+	if use_lua {
+		rep := hypr_lua_eval(bin, lua_expr, false) or {
+			return fail_result('hypr input set', err.msg())
+		}
 		if !rep.ok {
 			return fail_result('hypr input set', 'backend failed (exit ${rep.exit_code}):\n${rep.output}')
+		}
+	} else {
+		for pr in pairs {
+			rep := run_exec(ExecSpec{
+				prog: bin
+				args: ['keyword', pr[0], pr[1]]
+			})
+			if !rep.ok {
+				return fail_result('hypr input set', 'backend failed (exit ${rep.exit_code}):\n${rep.output}')
+			}
 		}
 	}
 	if !opts.ephemeral {
