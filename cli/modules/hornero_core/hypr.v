@@ -607,10 +607,10 @@ fn windows_persisted() WindowsSettings {
 	return s
 }
 
-fn windows_live_value(bin string, key string) int {
+fn windows_live_value(bin string, option string) int {
 	rep := run_exec(ExecSpec{
 		prog: bin
-		args: ['getoption', 'general:${key}', '-j']
+		args: ['getoption', option, '-j']
 	})
 	if rep.ok {
 		parsed := json2_decode_map(rep.output)
@@ -618,12 +618,13 @@ fn windows_live_value(bin string, key string) int {
 			if 'int' in parsed {
 				return int(json2_f64(parsed, 'int'))
 			}
-			// gaps come back as a vec2 custom value ("6 6 6 6"): the
-			// uniform Hornero gap is the first component. Without
-			// this, a subset `set` would read 0 and wipe the gaps.
-			custom := json2_str(parsed, 'custom')
-			if custom.len > 0 {
-				return custom.split(' ')[0].int()
+			// Hyprland 0.55+ Lua reports gaps under "css" ("12 12 12 12");
+			// legacy Hyprland reports them under "custom" ("6 6 6 6").
+			for field in ['css', 'custom'] {
+				raw := json2_str(parsed, field)
+				if raw.len > 0 {
+					return raw.split(' ')[0].int()
+				}
 			}
 		}
 	}
@@ -635,19 +636,19 @@ fn windows_live(bin string) WindowsSettings {
 	if bin.len == 0 {
 		return s
 	}
-	gi := windows_live_value(bin, 'gaps_in')
+	gi := windows_live_value(bin, 'general:gaps_in')
 	if gi >= 0 {
 		s.gaps_in = gi
 	}
-	go_ := windows_live_value(bin, 'gaps_out')
+	go_ := windows_live_value(bin, 'general:gaps_out')
 	if go_ >= 0 {
 		s.gaps_out = go_
 	}
-	bs := windows_live_value(bin, 'border_size')
+	bs := windows_live_value(bin, 'general:border_size')
 	if bs >= 0 {
 		s.border_size = bs
 	}
-	rd := windows_live_value(bin, 'rounding')
+	rd := windows_live_value(bin, 'decoration:rounding')
 	if rd >= 0 {
 		s.rounding = rd
 	}
@@ -693,10 +694,15 @@ pub fn windows_status_report() CommandResult {
 	return ok_result('hypr windows status', lines.join('\n'), data)
 }
 
+fn windows_lua_expression(s WindowsSettings) string {
+	return 'hl.config({general={gaps_in=${s.gaps_in}, gaps_out=${s.gaps_out}, border_size=${s.border_size}}, decoration={rounding=${s.rounding}}, input={follow_mouse=${s.follow_mouse}}})'
+}
+
 // windows_apply_report implements `hypr windows set|restore`: applies
-// the four keywords (needs --yes; --dry-run previews), then persists
-// unless ephemeral. Lua-config sessions get the dotted keyword form
-// through the same keyword path Hyprland accepts for general:*.
+// window geometry live via `hyprctl eval hl.config(...)` on Lua-config
+// sessions (where Hyprland 0.55+ answers `keyword` with "unknown request")
+// or via `hyprctl keyword` on legacy hyprlang sessions, then persists
+// unless ephemeral.
 pub fn windows_apply_report(opts WindowsApplyOptions) CommandResult {
 	if !windows_settings_valid(opts.settings) {
 		return fail_result('hypr windows set', 'window geometry out of bounds (gaps_in 0-100, gaps_out 0-200, border_size 0-20, rounding 0-60).\nExample: horneroctl hypr windows set --gaps-in 5 --gaps-out 20 --border-size 2 --rounding 10 --dry-run')
@@ -708,12 +714,18 @@ pub fn windows_apply_report(opts WindowsApplyOptions) CommandResult {
 		return fail_result('hypr windows set', err.msg())
 	}
 	s := opts.settings
+	use_lua := hypr_lua_config_enabled()
+	lua_expr := windows_lua_expression(s)
 	pairs := [['general:gaps_in', s.gaps_in.str()], ['general:gaps_out', s.gaps_out.str()],
 		['general:border_size', s.border_size.str()], ['decoration:rounding', s.rounding.str()],
 		['input:follow_mouse', s.follow_mouse.str()]]
 	mut previews := []string{}
-	for pr in pairs {
-		previews << command_line(bin, ['keyword', pr[0], pr[1]])
+	if use_lua {
+		previews << command_line(bin, ['eval', lua_expr])
+	} else {
+		for pr in pairs {
+			previews << command_line(bin, ['keyword', pr[0], pr[1]])
+		}
 	}
 	if opts.dry_run {
 		mut lines := ['would apply window geometry:']
@@ -725,13 +737,22 @@ pub fn windows_apply_report(opts WindowsApplyOptions) CommandResult {
 		data['dry_run'] = 'true'
 		return ok_result('hypr windows set', lines.join('\n'), data)
 	}
-	for pr in pairs {
-		rep := run_exec(ExecSpec{
-			prog: bin
-			args: ['keyword', pr[0], pr[1]]
-		})
+	if use_lua {
+		rep := hypr_lua_eval(bin, lua_expr, false) or {
+			return fail_result('hypr windows set', err.msg())
+		}
 		if !rep.ok {
 			return fail_result('hypr windows set', 'backend failed (exit ${rep.exit_code}):\n${rep.output}')
+		}
+	} else {
+		for pr in pairs {
+			rep := run_exec(ExecSpec{
+				prog: bin
+				args: ['keyword', pr[0], pr[1]]
+			})
+			if !rep.ok {
+				return fail_result('hypr windows set', 'backend failed (exit ${rep.exit_code}):\n${rep.output}')
+			}
 		}
 	}
 	if !opts.ephemeral {

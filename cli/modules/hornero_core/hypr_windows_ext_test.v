@@ -110,3 +110,40 @@ fn test_windows_follow_mouse_applies_and_persists() {
 	assert status.data['follow_mouse'] == '1' // fake hyprctl live value
 	wrules_test_teardown()
 }
+
+fn test_windows_live_parses_css_gaps_and_decoration_rounding() {
+	wrules_test_setup()
+	os.write_file(hx_wrules_root + '/bin/hyprctl', '#!/bin/sh\ncase "$*" in\n  *general:gaps_in*) echo \'{"css":"12 12 12 12"}\' ;;\n  *general:gaps_out*) echo \'{"css":"24 24 24 24"}\' ;;\n  *general:border_size*) echo \'{"int":3}\' ;;\n  *decoration:rounding*) echo \'{"int":14}\' ;;\n  *input:follow_mouse*) echo \'{"int":2}\' ;;\nesac\nexit 0\n') or {
+		assert false
+	}
+	status := windows_status_report()
+	assert status.data['gaps_in'] == '12', status.message
+	assert status.data['gaps_out'] == '24', status.message
+	assert status.data['border_size'] == '3', status.message
+	assert status.data['rounding'] == '14', status.message
+	assert status.data['follow_mouse'] == '2', status.message
+	wrules_test_teardown()
+}
+
+fn test_windows_apply_uses_lua_eval_when_hyprland_lua_present() {
+	wrules_test_setup()
+	os.mkdir_all(hx_wrules_root + '/config/hypr') or { assert false }
+	os.write_file(hx_wrules_root + '/config/hypr/hyprland.lua', 'hl.config({})\n') or {
+		assert false
+	}
+	rep := windows_apply_report(WindowsApplyOptions{
+		settings: WindowsSettings{
+			gaps_in:      8
+			gaps_out:     22
+			border_size:  3
+			rounding:     12
+			follow_mouse: 1
+		}
+		yes:      true
+	})
+	assert rep.ok, rep.message
+	calls := os.read_file(hx_wrules_root + '/calls') or { '' }
+	assert calls.contains('eval hl.config({general={gaps_in=8, gaps_out=22, border_size=3}, decoration={rounding=12}, input={follow_mouse=1}})')
+	assert !calls.contains('keyword ')
+	wrules_test_teardown()
+}
