@@ -247,7 +247,7 @@ pub fn shell_start_report(opts ShellStartOptions) CommandResult {
 	conf := resolve_quickshell_config_dir()
 	logf := resolve_shell_log_file()
 	// Quote executable and log paths because they may come from user environment.
-	line := 'nohup ${strict_command_line(bin, [])} >>${wallpaper_shell_quote(logf)} 2>&1 &'
+	line := 'nohup ${strict_command_line(bin, [])} >>${shell_quote(logf)} 2>&1 &'
 	if opts.dry_run {
 		return ok_result('shell start', 'would run: ${line}\nconfig dir: ${conf}\nlog file: ${logf}',
 			{
@@ -460,9 +460,9 @@ pub fn shell_restart_report(opts ShellRestartOptions) CommandResult {
 	}
 	kill_line := command_line(bin, ['kill'])
 	logf := resolve_shell_log_file()
-	start_line := 'nohup ${strict_command_line(bin, [])} >>${wallpaper_shell_quote(logf)} 2>&1 &'
+	start_line := 'nohup ${strict_command_line(bin, [])} >>${shell_quote(logf)} 2>&1 &'
 	cover := os.join_path(resolve_quickshell_config_dir(), 'reloadcover', 'shell.qml')
-	cover_line := 'nohup ${strict_command_line(bin, ['--path', cover])} >>${wallpaper_shell_quote(logf)} 2>&1 & echo \$!'
+	cover_line := 'nohup ${strict_command_line(bin, ['--path', cover])} >>${shell_quote(logf)} 2>&1 & echo \$!'
 	if opts.dry_run {
 		return ok_result('shell restart', 'would run: ${kill_line}\nwould run: sleep 1\nwould run: ${cover_line}\nwould run: ${start_line}\nwould run: kill <cover-pid>',
 			{
@@ -514,7 +514,7 @@ fn shell_cover_up(bin string, cover string, logf string) string {
 	if !os.is_file(cover) {
 		return ''
 	}
-	line := 'nohup ${strict_command_line(bin, ['--path', cover])} >>${wallpaper_shell_quote(logf)} 2>&1 & echo \$!'
+	line := 'nohup ${strict_command_line(bin, ['--path', cover])} >>${shell_quote(logf)} 2>&1 & echo \$!'
 	rep := os.execute(line)
 	pid := rep.output.trim_space()
 	if rep.exit_code != 0 || pid.len == 0 {

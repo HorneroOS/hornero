@@ -48,6 +48,48 @@ pub fn command_line(prog string, args []string) string {
 	return parts.join(' ')
 }
 
+// shell_quote single-quotes arbitrary CLI words across the process-launch
+// boundary so shell metacharacters (including `;`, `$`, whitespace, and quotes)
+// are passed literally without shell expansion.
+pub fn shell_quote(s string) string {
+	return "'" + s.replace("'", '\'"\'"\'') + "'"
+}
+
+// strict_command_line single-quotes prog and every arg uniformly.
+pub fn strict_command_line(prog string, args []string) string {
+	mut parts := [shell_quote(prog)]
+	for a in args {
+		parts << shell_quote(a)
+	}
+	return parts.join(' ')
+}
+
+// strict_exec runs prog with args under strict quoting, or previews the
+// exact line when dry_run is set. Dry-run previews never execute.
+pub fn strict_exec(prog string, args []string, dry_run bool) ExecReport {
+	line := strict_command_line(prog, args)
+	if dry_run {
+		return ExecReport{
+			command_line: line
+			ok:           true
+			output:       '(dry-run: not executed)'
+			exit_code:    0
+			was_dry_run:  true
+		}
+	}
+	r := run_exec(ExecSpec{
+		prog: prog
+		args: args
+	})
+	return ExecReport{
+		command_line: line
+		ok:           r.ok
+		output:       r.output
+		exit_code:    r.exit_code
+		was_dry_run:  false
+	}
+}
+
 // run_exec executes prog with literal argv, or previews when dry_run is set.
 // No shell parses executable names or arguments. With timeout_sec > 0, GNU
 // timeout is invoked as another argv vector so a hung backend cannot block

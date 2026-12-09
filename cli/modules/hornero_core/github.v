@@ -467,14 +467,24 @@ fn github_render(command string, kind string, records []map[string]json2.Any, st
 	for r in records {
 		arr << github_record(r)
 	}
+	collected_at := time.now().unix()
 	data['records'] = json2.encode(arr, escape_unicode: true)
 	data['count'] = records.len.str()
 	data['stale'] = stale.str()
-	data['collectedAtUnix'] = time.now().unix().str()
+	data['collectedAtUnix'] = collected_at.str()
 	data['kind'] = kind
+	mut payload := map[string]json2.Any{}
+	payload['schemaVersion'] = json2.Any(github_schema_version)
+	payload['scope'] = json2.Any('account')
+	payload['kind'] = json2.Any(kind)
+	payload['stale'] = json2.Any(stale)
+	payload['count'] = json2.Any(records.len)
+	payload['collectedAtUnix'] = json2.Any(collected_at)
+	payload['records'] = json2.Any(arr)
 	if records.len > 0 {
 		if acct := records[0]['account'] {
 			data['account'] = acct.str()
+			payload['account'] = acct
 		}
 	}
 	lines << '${command}: ${records.len} record(s)${if stale { ' (stale cache)' } else { '' }}'
@@ -483,6 +493,7 @@ fn github_render(command string, kind string, records []map[string]json2.Any, st
 		ok:      any_ok
 		message: lines.join('\n')
 		data:    data
+		payload: payload
 	}
 }
 

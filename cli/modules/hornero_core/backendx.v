@@ -2,53 +2,9 @@ module hornero_core
 
 import os
 
-// wallpaper_shell_quote safely quotes arbitrary CLI values across the
-// process-launch boundary, including paths containing shell metacharacters.
-fn wallpaper_shell_quote(s string) string {
-	return "'" + s.replace("'", '\'"\'"\'') + "'"
-}
-
 // Native external-tool backends for appearance operations. Hornero owns the
 // coordination logic; compositor tools, settings daemons, and interpreters
 // remain platform dependencies with HORNERO_*_BIN test/override seams.
-
-// strict_command_line quotes every word with single quotes (the shared
-// strict quoter): appearance args are caller-controlled (theme ids,
-// wallpaper paths, accent seeds like `#8839ef` that would otherwise
-// become shell comments), so the weak space-only quoter is unsafe here.
-pub fn strict_command_line(prog string, args []string) string {
-	mut parts := [wallpaper_shell_quote(prog)]
-	for a in args {
-		parts << wallpaper_shell_quote(a)
-	}
-	return parts.join(' ')
-}
-
-// strict_exec runs prog with args under strict quoting, or previews the
-// exact line when dry_run is set. Dry-run previews never execute.
-pub fn strict_exec(prog string, args []string, dry_run bool) ExecReport {
-	line := strict_command_line(prog, args)
-	if dry_run {
-		return ExecReport{
-			command_line: line
-			ok:           true
-			output:       '(dry-run: not executed)'
-			exit_code:    0
-			was_dry_run:  true
-		}
-	}
-	r := run_exec(ExecSpec{
-		prog: prog
-		args: args
-	})
-	return ExecReport{
-		command_line: line
-		ok:           r.ok
-		output:       r.output
-		exit_code:    r.exit_code
-		was_dry_run:  false
-	}
-}
 
 // backend_or_empty resolves an explicit HORNERO_*_BIN override (returned
 // as-is, even when missing, so the caller can fail loudly) or a PATH

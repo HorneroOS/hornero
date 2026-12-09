@@ -78,7 +78,7 @@ SSH="ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=$WORK/known-hosts -o 
 # --- 1. host-side composition (pins + binary + materialized root) -------------
 "$ROOT/scripts/compose.sh" --work "$WORK/compose" --dest "$WORK/root" --yes \
   >/dev/null || fail "host compose.sh --yes"
-CTL="$ROOT/cli/build/horneroctl"
+CTL="$ROOT/cli/out/horneroctl"
 [[ -x $CTL ]] || fail "horneroctl binary missing after compose"
 pass "host composition built ($("$CTL" version 2>/dev/null || echo built))"
 
