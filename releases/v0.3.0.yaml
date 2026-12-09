@@ -1,0 +1,27 @@
+# Hornero OS release: v0.3.0
+
+apiVersion: hornero.os/v1
+kind: Release
+name: v0.3.0
+version: 0.3.0
+status: final
+manifest: hornero-0.3.0
+profiles:
+  - base
+  - desktop
+  - developer
+  - studio
+  - gaming
+checklist: releases/v0.3.0-checklist.md
+summary: >-
+  Official HorneroOS v0.3.0 release wave (superseding unpublished draft
+  v0.2.1), delivering Visual Personalities, Nests, Performance Platform,
+  CachyOS multi-provider kernels, SCX profiles, Secure Boot / EAC Linux
+  v2 readiness, PAM lock & wallpaper license hardening, and Niri/Hyprland
+  compositor IPC parity via hornero-shell 2.2.1-2, hornero-config
+  0.14.1-1, horneroctl-bin 1:0.3.1-1, hornero-greeter 1.6.0-1,
+  hornero-greeter-greetd 0.5.0-1, and official plugins. Package-wave
+  release: signed v0.2.0 ISO and QCOW2 remain current until the v0.3.0
+  VM ISO build and upload complete.
+tag: v0.3.0
+published: true

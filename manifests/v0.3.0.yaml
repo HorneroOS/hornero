@@ -1,0 +1,116 @@
+# Hornero OS composition manifest: hornero-0.3.0
+#
+# Official HorneroOS v0.3.0 release composition (2026-12-09),
+# superseding unpublished draft v0.2.1. Pins live component mains
+# verified by git ls-remote on 2026-12-09.
+
+apiVersion: hornero.os/v1
+kind: CompositionManifest
+name: hornero-0.3.0
+date: "2026-12-09"
+description: >-
+  Official HorneroOS v0.3.0 release composition (superseding draft
+  v0.2.1). Ships Visual Personalities, Nests, Performance Platform,
+  CachyOS multi-provider kernels, SCX scheduler profiles, Secure Boot
+  and EAC Linux v2 readiness, hardened PAM lock and wallpaper licensing,
+  and compositor IPC parity (hornero-shell 2.2.1-2, hornero-config
+  0.14.1-1, horneroctl-bin 1:0.3.1-1, hornero-greeter 1.6.0-1,
+  hornero-greeter-greetd 0.5.0-1, and 37 official plugins). The signed
+  v0.2.0 ISO and Desktop QCOW2 remain the current published images until
+  the v0.3.0 VM ISO build and upload complete.
+
+components:
+  shell:
+    repo: https://github.com/HorneroOS/shell
+    ref: main
+    sha: ffdf1aa448b0f85f9ca677cd51292226335685ad
+    status: pinned
+    subject: "chore(repo): prune historical evidence PNGs, add CI guard, and add ADR 005 (#801)"
+    notes: >-
+      Live HorneroOS/shell main verified on 2026-12-09; includes #797
+      PAM-only lock hardening and #798 asset cleanup; AUR package
+      hornero-shell 2.2.1-2 (tag pkg/hornero-shell-v2.2.1).
+  config:
+    repo: https://github.com/HorneroOS/config
+    ref: main
+    sha: a9d5fd61e95bb6c4897753fb02c94dea8254e0eb
+    status: pinned
+    subject: "feat(themes): add Tokyo Night Signal schema v2 theme pack (#217)"
+    notes: >-
+      Live HorneroOS/config main verified on 2026-12-09; includes #182
+      wallpaper license cleanup; AUR package hornero-config 0.14.1-1
+      (tag pkg/hornero-config-v0.14.1).
+  plugins:
+    repo: https://github.com/HorneroOS/plugins
+    ref: main
+    sha: 1575652221ed427347654a77189bb70d598544ac
+    status: pinned
+    subject: "Merge pull request #130 from HorneroOS/feat/wave2-now-playing-and-toolbox-launcher"
+    notes: >-
+      Live HorneroOS/plugins main verified on 2026-12-09.
+  horneroctl:
+    repo: https://github.com/HorneroOS/hornero
+    path: cli/
+    status: local
+    notes: >-
+      System CLI built from this repository at release time; packaged on AUR
+      as signed horneroctl-bin 1:0.3.1-1 (tag horneroctl-v0.3.1).
+  greeter:
+    repo: https://github.com/HorneroOS/greeter
+    ref: main
+    sha: cb136edd89ac0902492656ecec7832174e927d0f
+    status: pinned
+    subject: "ci(release): create GitHub Releases after pkg/* AUR publishes (#67)"
+    notes: >-
+      Live HorneroOS/greeter main verified on 2026-12-09; packaged on AUR
+      as hornero-greeter 1.6.0-1 (pkg/hornero-greeter-v1.6.0) and
+      hornero-greeter-greetd 0.5.0-1 (pkg/hornero-greeter-greetd-v0.5.0).
+  installer:
+    repo: https://github.com/HorneroOS/installer
+    ref: main
+    sha: c18d48f63aff6e50aeceb3279a6b4efdda73649c
+    status: pinned
+    subject: "feat(ci): add release ISO/QCOW2 pipeline, R2 upload hook, and Try HorneroOS launcher (#146)"
+    notes: >-
+      Live HorneroOS/installer main verified on 2026-12-09.
+  qa:
+    repo: https://github.com/HorneroOS/qa
+    ref: main
+    sha: 1135d3c49f088149260f2648ee3ef3c80b3b58e5
+    status: pinned
+    subject: "feat(qa): add content-addressed evidence storage, bloat guard, and Group B scenarios (#122)"
+    notes: >-
+      Live HorneroOS/qa main verified on 2026-12-09.
+  docs:
+    repo: https://github.com/HorneroOS/docs
+    ref: main
+    sha: 3181c5436239ec0d0bf0238271415c1b2da68d31
+    status: pinned
+    subject: "docs: align evergreen guides to v0.3.0 package wave and document hornero-greeter-greetd (#186)"
+    notes: >-
+      Live HorneroOS/docs main verified on 2026-12-09.
+  website:
+    repo: https://github.com/HorneroOS/website
+    ref: main
+    sha: 8e6c7b74548751a9882e508a3dbc24441d099e5c
+    status: pinned
+    subject: "docs(copy): sharpen competitive positioning and remove disclaimer fatigue (#327)"
+    notes: >-
+      Live HorneroOS/website main verified on 2026-12-09.
+  playground:
+    repo: https://github.com/HorneroOS/playground
+    ref: main
+    sha: ad1672beba74a2860df3a59fc667da0c88bae33e
+    status: pinned
+    subject: "ci(governance): add label-sync and pr-governance workflows pinned to governance-v1.11 (#10)"
+    notes: >-
+      Live HorneroOS/playground main verified on 2026-12-09.
+  iso:
+    repo: https://github.com/HorneroOS/hornero
+    path: releases/
+    status: future
+    notes: >-
+      The v0.2.0 signed ISO (horneroos-2026.11-x86_64.iso) and Desktop
+      QCOW2 (horneroos-0.2.0-desktop-qemu-x86_64.qcow2.zst) recorded in
+      releases/v0.2.0.yaml remain current until the v0.3.0 ISO/QCOW2
+      VM build and upload complete.
