@@ -26,11 +26,8 @@ jobs:
       - name: Format check
         working-directory: cli
         run: ./make.vsh fmt-check
-      # Non-blocking vet: the pinned toolchain has an upstream memory bug
-      # (`v vet` corrupts its own diagnostics — vlang/v#28692).
       - name: Vet
         working-directory: cli
-        continue-on-error: true
         run: ./make.vsh vet
       - name: Test
         working-directory: cli
