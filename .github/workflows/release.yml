@@ -69,6 +69,8 @@ jobs:
     timeout-minutes: 45
     permissions:
       contents: write
+      id-token: write
+      attestations: write
     strategy:
       fail-fast: false
       matrix:
@@ -171,6 +173,18 @@ jobs:
             echo "Committed release public key is missing: ${pubkey}" >&2
             exit 1
           fi
+          now="$(date -u +%s)"
+          pub_line="$(gpg --batch --with-colons --show-keys "${pubkey}" | awk -F: '$1 == "pub" { print; exit }')"
+          validity="$(printf '%s' "${pub_line}" | cut -d: -f2)"
+          expires="$(printf '%s' "${pub_line}" | cut -d: -f7)"
+          if [ "${validity}" = "e" ] || [ "${validity}" = "r" ]; then
+            echo "Committed release key is expired or revoked (validity=${validity})." >&2
+            exit 1
+          fi
+          if [ -n "${expires}" ] && [ "${expires}" -le "${now}" ]; then
+            echo "Committed release key expired at epoch ${expires} (now=${now})." >&2
+            exit 1
+          fi
           export GNUPGHOME="${RUNNER_TEMP}/gnupg"
           mkdir -p "${GNUPGHOME}" && chmod 700 "${GNUPGHOME}"
           printf '%s' "${SIGNING_KEY}" | gpg --batch --quiet --import
@@ -196,6 +210,10 @@ jobs:
           scripts/verify-release.sh "${asset}"
           gh release upload "${RELEASE_TAG}" \
             "${asset}.asc" --clobber
+      - name: Attest build provenance (SLSA)
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8  # v4.2.2
+        with:
+          subject-path: cli/out/${{ matrix.asset }}
 
   publish-release:
     name: Publish verified release
@@ -203,7 +221,53 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      id-token: write
+      attestations: write
     steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
+      - name: Generate and sign SHA256SUMS
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          SIGNING_KEY: ${{ secrets.HORNERO_RELEASE_GPG_PRIVATE_KEY }}
+          SIGNING_PASSPHRASE: ${{ secrets.HORNERO_RELEASE_GPG_PASSPHRASE }}
+          RELEASE_TAG: ${{ needs.create-release.outputs.tag }}
+        run: |
+          set -euo pipefail
+          mkdir -p "${RUNNER_TEMP}/release-sums"
+          gh release download "${RELEASE_TAG}" -D "${RUNNER_TEMP}/release-sums" \
+            -p 'horneroctl-linux-x86_64' -p 'horneroctl-linux-arm64'
+          (cd "${RUNNER_TEMP}/release-sums" && sha256sum horneroctl-linux-x86_64 horneroctl-linux-arm64 > SHA256SUMS)
+          pubkey="packaging/keys/hornero-release.pub.asc"
+          export GNUPGHOME="${RUNNER_TEMP}/gnupg-sums"
+          mkdir -p "${GNUPGHOME}" && chmod 700 "${GNUPGHOME}"
+          printf '%s' "${SIGNING_KEY}" | gpg --batch --quiet --import
+          public_fingerprints="$(gpg --batch --with-colons --show-keys "${pubkey}" \
+            | awk -F: '$1 == "pub" { want=1; next } want && $1 == "fpr" { print $10; want=0 }')"
+          secret_fingerprints="$(gpg --batch --with-colons --list-secret-keys \
+            | awk -F: '$1 == "sec" { want=1; next } want && $1 == "fpr" { print $10; want=0 }')"
+          key_id=""
+          while IFS= read -r candidate; do
+            if printf '%s\n' "${public_fingerprints}" | grep -Fxq "${candidate}"; then
+              key_id="${candidate}"
+              break
+            fi
+          done <<< "${secret_fingerprints}"
+          if [ -z "${key_id}" ]; then
+            echo "No private key in the release secret matches the committed public key." >&2
+            exit 1
+          fi
+          HORNERO_RELEASE_KEY_ID="${key_id}" \
+            HORNERO_RELEASE_PASSPHRASE="${SIGNING_PASSPHRASE}" \
+            scripts/sign-release.sh "${RUNNER_TEMP}/release-sums/SHA256SUMS"
+          scripts/verify-release.sh "${RUNNER_TEMP}/release-sums/SHA256SUMS"
+          gh release upload "${RELEASE_TAG}" \
+            "${RUNNER_TEMP}/release-sums/SHA256SUMS" \
+            "${RUNNER_TEMP}/release-sums/SHA256SUMS.asc" --clobber
+      - name: Attest SHA256SUMS provenance (SLSA)
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8  # v4.2.2
+        with:
+          subject-path: ${{ runner.temp }}/release-sums/SHA256SUMS
       - name: Publish draft after every asset verifies
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

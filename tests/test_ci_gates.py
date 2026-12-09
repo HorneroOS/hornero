@@ -193,5 +193,48 @@ def test_secrets_lint_flags_planted_credential(tmp_path):
     assert "SECRETS-FAIL" in proc.stdout
 
 
+def test_ci_workflows_hardened_and_pinned():
+    import re
+
+    comp_text = WORKFLOW.read_text(encoding="utf-8")
+    assert "pip install pyyaml" not in comp_text
+    assert "--require-hashes" in comp_text
+    assert "markdownlint-cli@0.50.1" in comp_text
+
+    hci_text = (ROOT / ".github" / "workflows" / "horneroctl-ci.yml").read_text(encoding="utf-8")
+    assert "archlinux:base-devel@sha256:" in hci_text
+    assert "pacman -Sy " not in hci_text
+    assert "hornero-release.pub.asc" in hci_text
+    assert "EXP" in hci_text or "expires" in hci_text
+
+    gitleaks_path = ROOT / ".github" / "workflows" / "gitleaks.yml"
+    assert gitleaks_path.is_file()
+    gitleaks_doc = yaml.safe_load(gitleaks_path.read_text(encoding="utf-8"))
+    assert gitleaks_doc["permissions"] == {"contents": "read"}
+    gitleaks_text = gitleaks_path.read_text(encoding="utf-8")
+    assert "GITLEAKS_SHA256" in gitleaks_text
+    assert "sha256sum -c -" in gitleaks_text
+
+    rel_text = (ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
+    assert "actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8" in rel_text
+    assert "id-token: write" in rel_text
+    assert "attestations: write" in rel_text
+    assert "SHA256SUMS" in rel_text
+    assert "SHA256SUMS.asc" in rel_text
+    assert "expires" in rel_text
+
+    # Every external GitHub Action in .github/workflows/*.yml must be 40-char SHA pinned.
+    pin_re = re.compile(r"uses:\s+[^\s#}]+@[0-9a-f]{40}\s+#\s+(?:v\d|governance-v\d)")
+    for wf in sorted((ROOT / ".github" / "workflows").glob("*.yml")):
+        for lineno, line in enumerate(wf.read_text(encoding="utf-8").splitlines(), start=1):
+            stripped = line.lstrip()
+            if stripped.startswith("#") or "uses:" not in stripped:
+                continue
+            ref = stripped.split("uses:", 1)[1].strip().split()[0]
+            if ref.startswith("./") or ref.startswith("docker://"):
+                continue
+            assert pin_re.search(stripped), f"Unpinned action in {wf.name}:{lineno}: {stripped}"
+
+
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__, "-q"]))

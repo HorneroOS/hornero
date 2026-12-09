@@ -33,7 +33,46 @@ jobs:
         with:
           python-version: '3.12'
       - name: Install checker dependencies
-        run: pip install pyyaml jsonschema pytest
+        run: |
+          cat <<'EOF' > "$RUNNER_TEMP/requirements-ci.txt"
+          attrs==26.1.0 \
+              --hash=sha256:c647aa4a12dfbad9333ca4e71fe62ddc36f4e63b2d260a37a8b83d2f043ac309 \
+              --hash=sha256:d03ceb89cb322a8fd706d4fb91940737b6642aa36998fe130a9bc96c985eff32
+          iniconfig==2.3.1 \
+              --hash=sha256:9121e2c1fdb355232495be3194c8dfe87ccc2d5dee45947b78e68f499790d7a7 \
+              --hash=sha256:67f4b9c50da0dedf52af349e7749a80a9057a5031199791b906c3bb3ae878960
+          jsonschema==4.26.0 \
+              --hash=sha256:d489f15263b8d200f8387e64b4c3a75f06629559fb73deb8fdfb525f2dab50ce \
+              --hash=sha256:0c26707e2efad8aa1bfc5b7ce170f3fccc2e4918ff85989ba9ffa9facb2be326
+          jsonschema-specifications==2025.9.1 \
+              --hash=sha256:98802fee3a11ee76ecaca44429fda8a41bff98b00a0f2838151b113f210cc6fe \
+              --hash=sha256:b540987f239e745613c7a9176f3edb72b832a4ac465cf02712288397832b5e8d
+          packaging==26.4 \
+              --hash=sha256:81383611a09c1bc0b08b76e0fd5829d7c6824c65b27a6aee339da133f4233ea2 \
+              --hash=sha256:c4b671c41ddb9bf26e543c37723610d28fb6bf7affc4da17cf048d419d2c062a
+          pluggy==1.7.0 \
+              --hash=sha256:7dd7b0d8832ba3cb632c306926ded123429211b83641b35dc5c41ad2d34f9bec \
+              --hash=sha256:d1eaa46ebb595891b860ab086b4d09c8588af65ebd4361b8e8f4bb8920b90ba8
+          pygments==2.21.0 \
+              --hash=sha256:2363c69b61c4a97c838da3b130dcd6468f4848992b21a82f2a63ec34377137d9 \
+              --hash=sha256:610ca751c9bc2492b38eb9a38a7fbc93edbbb2d7182edaf34e66ae493dee5c8c
+          pytest==9.2.0 \
+              --hash=sha256:07acdcf88ec174f907dc01af70bf52d49b014bbab03faeeade31c96b18c2e588 \
+              --hash=sha256:97c4f3b1f3c7414aa36465e09b8220f1d03627993bd51b1282e193753c80557b
+          pyyaml==6.0.4 \
+              --hash=sha256:93bfb2459195406a518e2f487a9bbf01df240175f31e06f5a252ac6734c7bbf0 \
+              --hash=sha256:e24bf71af8a432d7808fabff134d38dfe16d3cbb41f2873bb4b1e42422de0a1a
+          referencing==0.37.0 \
+              --hash=sha256:381329a9f99628c9069361716891d34ad94af76e461dcb0335825aecc7692231 \
+              --hash=sha256:44aefc3142c5b842538163acb373e24cce6632bd54bdb01b21ad5863489f50d8
+          rpds-py==2026.9.1 \
+              --hash=sha256:addeda51556dac7c1a2f14cda62db8b621cd12afba3091d03a96c72932387eab \
+              --hash=sha256:4793ef7f78268b124b73fa933440f01d258bbae01de9fa53e9080c9ab0425a12
+          typing-extensions==4.16.0 \
+              --hash=sha256:481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8 \
+              --hash=sha256:dc983d19a509c94dba722ee6abd33940f7c05a89e243c47e907eb4db6f1a43e5
+          EOF
+          python3 -m pip install --require-hashes -r "$RUNNER_TEMP/requirements-ci.txt"
       - name: Validate composition
         run: python3 scripts/check-manifests.py
       - name: Validate extension composition policy
@@ -43,7 +82,7 @@ jobs:
       - name: Run composition tests
         run: python3 -m pytest tests/ -q
       - name: Lint composition docs
-        run: npx --yes markdownlint-cli manifests/README.md profiles/README.md editions/README.md releases/v0.1.0-draft-checklist.md releases/v0.2.0-preview2-checklist.md releases/v0.2.0-preview19-checklist.md docs/*.md
+        run: npx --yes markdownlint-cli@0.50.1 manifests/README.md profiles/README.md editions/README.md releases/v0.1.0-draft-checklist.md releases/v0.2.0-preview2-checklist.md releases/v0.2.0-preview19-checklist.md docs/*.md
   pin-freshness:
     runs-on: ubuntu-latest
     steps:
@@ -53,7 +92,13 @@ jobs:
         with:
           python-version: '3.12'
       - name: Install checker dependencies
-        run: pip install pyyaml
+        run: |
+          cat <<'EOF' > "$RUNNER_TEMP/requirements-yaml.txt"
+          pyyaml==6.0.4 \
+              --hash=sha256:93bfb2459195406a518e2f487a9bbf01df240175f31e06f5a252ac6734c7bbf0 \
+              --hash=sha256:e24bf71af8a432d7808fabff134d38dfe16d3cbb41f2873bb4b1e42422de0a1a
+          EOF
+          python3 -m pip install --require-hashes -r "$RUNNER_TEMP/requirements-yaml.txt"
       - name: Verify manifest pins match live main SHAs
         run: python3 scripts/check-pins.py
   secrets-lint:
@@ -73,7 +118,13 @@ jobs:
         with:
           python-version: '3.12'
       - name: Install compose dependencies
-        run: pip install pyyaml
+        run: |
+          cat <<'EOF' > "$RUNNER_TEMP/requirements-yaml.txt"
+          pyyaml==6.0.4 \
+              --hash=sha256:93bfb2459195406a518e2f487a9bbf01df240175f31e06f5a252ac6734c7bbf0 \
+              --hash=sha256:e24bf71af8a432d7808fabff134d38dfe16d3cbb41f2873bb4b1e42422de0a1a
+          EOF
+          python3 -m pip install --require-hashes -r "$RUNNER_TEMP/requirements-yaml.txt"
       # Same locked compiler revision as horneroctl-ci and release builds.
       - name: Install pinned V
         uses: ./.github/actions/setup-v
