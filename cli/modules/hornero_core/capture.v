@@ -445,7 +445,7 @@ pub fn record_start_report(opts RecordStartOptions) CommandResult {
 	log_file := recorder_log_file()
 	mut log_ready := true
 	os.write_file(log_file, '') or { log_ready = false }
-	log_target := if log_ready { wallpaper_shell_quote(log_file) } else { '/dev/null' }
+	log_target := if log_ready { shell_quote(log_file) } else { '/dev/null' }
 	os.execute('${line} >${log_target} 2>&1 &')
 	os.write_file(recorder_current_file(), file) or {}
 	time.sleep(1 * time.second)

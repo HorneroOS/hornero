@@ -122,83 +122,6 @@ fn apps_backend_or_placeholder(resolved string, prog string, env_key string, dry
 	return resolved
 }
 
-// apps_shell_quote single-quotes one argv word: backend arguments carry
-// user paths and branch names, so every word is quoted (the shared
-// quote_arg only covers spaces/quotes): without this, a value like
-// `wall.jpg;id` would run `id` as a second command.
-fn apps_shell_quote(s string) string {
-	return "'" + s.replace("'", '\'"\'"\'') + "'"
-}
-
-// apps_quote_line builds a strictly-quoted shell line from words.
-fn apps_quote_line(words []string) string {
-	mut quoted := []string{}
-	for w in words {
-		quoted << apps_shell_quote(w)
-	}
-	return quoted.join(' ')
-}
-
-// apps_run_helper invokes an optional Hornero helper using argv and previews
-// without execution in dry-run mode.
-fn apps_run_helper(bin string, args []string, dry_run bool) ExecReport {
-	mut words := [bin]
-	for a in args {
-		words << a
-	}
-	line := apps_quote_line(words)
-	if dry_run {
-		return ExecReport{
-			command_line: line
-			ok:           true
-			output:       '(dry-run: not executed)'
-			exit_code:    0
-			was_dry_run:  true
-		}
-	}
-	r := run_exec(ExecSpec{
-		prog: bin
-		args: args
-	})
-	return ExecReport{
-		command_line: line
-		ok:           r.ok
-		output:       r.output
-		exit_code:    r.exit_code
-		was_dry_run:  false
-	}
-}
-
-// apps_run_leaf runs one leaf tool with strict quoting (no delegation
-// guard: leaf tools are not shims), or previews it on dry-run.
-fn apps_run_leaf(prog string, args []string, dry_run bool) ExecReport {
-	mut words := [prog]
-	for a in args {
-		words << a
-	}
-	line := apps_quote_line(words)
-	if dry_run {
-		return ExecReport{
-			command_line: line
-			ok:           true
-			output:       '(dry-run: not executed)'
-			exit_code:    0
-			was_dry_run:  true
-		}
-	}
-	r := run_exec(ExecSpec{
-		prog: prog
-		args: args
-	})
-	return ExecReport{
-		command_line: line
-		ok:           r.ok
-		output:       r.output
-		exit_code:    r.exit_code
-		was_dry_run:  false
-	}
-}
-
 // apps_delegated_ok folds a real backend run into a CommandResult.
 fn apps_delegated_ok(command string, rep ExecReport, data map[string]string) CommandResult {
 	if rep.ok {
@@ -308,7 +231,7 @@ pub fn files_report(opts FilesOptions) CommandResult {
 	handlr := resolve_handlr_bin()
 	xdg := resolve_xdg_open_bin()
 	if exo.len > 0 {
-		rep := apps_run_leaf(exo, ['--launch', 'FileManager', target], opts.dry_run)
+		rep := strict_exec(exo, ['--launch', 'FileManager', target], opts.dry_run)
 		if opts.dry_run {
 			return ok_result('apps files', 'would run: ${rep.command_line}', {
 				'command_line': rep.command_line
@@ -321,7 +244,7 @@ pub fn files_report(opts FilesOptions) CommandResult {
 		})
 	}
 	if handlr.len > 0 {
-		rep := apps_run_leaf(handlr, ['open', target], opts.dry_run)
+		rep := strict_exec(handlr, ['open', target], opts.dry_run)
 		if opts.dry_run {
 			return ok_result('apps files', 'would run: ${rep.command_line}', {
 				'command_line': rep.command_line
@@ -334,7 +257,7 @@ pub fn files_report(opts FilesOptions) CommandResult {
 		})
 	}
 	if xdg.len > 0 {
-		rep := apps_run_leaf(xdg, [target], opts.dry_run)
+		rep := strict_exec(xdg, [target], opts.dry_run)
 		if opts.dry_run {
 			return ok_result('apps files', 'would run: ${rep.command_line}', {
 				'command_line': rep.command_line
@@ -347,7 +270,7 @@ pub fn files_report(opts FilesOptions) CommandResult {
 		})
 	}
 	if opts.dry_run {
-		rep := apps_run_leaf('exo-open', ['--launch', 'FileManager', target], true)
+		rep := strict_exec('exo-open', ['--launch', 'FileManager', target], true)
 		return ok_result('apps files', 'would run: ${rep.command_line}', {
 			'command_line': rep.command_line
 			'dry_run':      'true'
@@ -577,7 +500,7 @@ pub fn terminal_file_report(opts TerminalFileOptions) CommandResult {
 	}
 	wrapper := resolve_hornero_yazi_bin()
 	if wrapper.len > 0 {
-		rep := apps_run_helper(wrapper, args, opts.dry_run)
+		rep := strict_exec(wrapper, args, opts.dry_run)
 		if opts.dry_run {
 			return ok_result('apps terminal-file', 'would run: ${rep.command_line}', {
 				'command_line': rep.command_line
@@ -589,7 +512,7 @@ pub fn terminal_file_report(opts TerminalFileOptions) CommandResult {
 	yazi := resolve_yazi_bin()
 	target := if opts.path.len > 0 { opts.path } else { os.getwd() }
 	if yazi.len > 0 {
-		rep := apps_run_leaf(yazi, [target], opts.dry_run)
+		rep := strict_exec(yazi, [target], opts.dry_run)
 		if opts.dry_run {
 			return ok_result('apps terminal-file', 'would run: ${rep.command_line}', {
 				'command_line': rep.command_line
@@ -599,7 +522,7 @@ pub fn terminal_file_report(opts TerminalFileOptions) CommandResult {
 		return apps_delegated_ok('apps terminal-file', rep, {})
 	}
 	if opts.dry_run {
-		rep := apps_run_helper('hornero-yazi', args, true)
+		rep := strict_exec('hornero-yazi', args, true)
 		return ok_result('apps terminal-file', 'would run: ${rep.command_line}', {
 			'command_line': rep.command_line
 			'dry_run':      'true'
@@ -633,7 +556,7 @@ pub fn git_status_report(opts GitStatusOptions) CommandResult {
 		return fail_result('apps git-status ${opts.leaf}', err.msg())
 	}
 	if opts.leaf == 'jobs' {
-		rep := apps_run_helper(bin, ['-l'], opts.dry_run)
+		rep := strict_exec(bin, ['-l'], opts.dry_run)
 		if opts.dry_run {
 			return ok_result('apps git-status jobs', 'would run: ${rep.command_line}',
 				{
@@ -669,7 +592,7 @@ pub fn git_status_report(opts GitStatusOptions) CommandResult {
 			args << '-v'
 		}
 	}
-	rep := apps_run_helper(bin, args, opts.dry_run)
+	rep := strict_exec(bin, args, opts.dry_run)
 	if opts.dry_run {
 		return ok_result('apps git-status ${opts.leaf}', 'would run: ${rep.command_line}',
 			{
@@ -707,7 +630,7 @@ pub fn audit_report(opts AuditOptions) CommandResult {
 	}
 	flag := if opts.check == 'full' { '--audit' } else { '--' + opts.check }
 	if opts.dry_run {
-		rep := apps_run_helper('hornero-security-audit', [flag], true)
+		rep := strict_exec('hornero-security-audit', [flag], true)
 		return ok_result('apps audit', 'would run: ${rep.command_line}', {
 			'command_line': rep.command_line
 			'dry_run':      'true'
@@ -804,7 +727,7 @@ pub fn launch_report(opts LaunchOptions) CommandResult {
 		args << '--backend'
 		args << opts.backend
 	}
-	rep := apps_run_helper('hornero-launcher', args, true)
+	rep := strict_exec('hornero-launcher', args, true)
 	name := if opts.list { 'apps launch --list' } else { 'apps launch' }
 	return ok_result(name, 'would run: ${rep.command_line}', {
 		'command_line': rep.command_line
@@ -932,7 +855,7 @@ pub fn toggle_report(opts ToggleOptions) CommandResult {
 	if !opts.dry_run {
 		return toggle_native(opts)
 	}
-	rep := apps_run_helper('hornero-toggle', args, true)
+	rep := strict_exec('hornero-toggle', args, true)
 	return ok_result('apps toggle ${opts.component}', 'would run: ${rep.command_line}',
 		{
 			'command_line': rep.command_line
@@ -1028,7 +951,7 @@ pub fn switcher_report(opts SwitcherOptions) CommandResult {
 	if opts.arg.len > 0 && opts.leaf in ['apply-theme', 'apply-theme-pack', 'apply-rice-theme'] {
 		args << opts.arg
 	}
-	rep := apps_run_helper(bin, args, opts.dry_run)
+	rep := strict_exec(bin, args, opts.dry_run)
 	if opts.dry_run {
 		return ok_result('apps switcher ${opts.leaf}', 'would run: ${rep.command_line}',
 			{
@@ -1077,7 +1000,7 @@ pub fn performance_report(opts PerformanceOptions) CommandResult {
 
 // performance_mode_profiles lists powerprofilesctl profiles natively.
 fn performance_mode_profiles(bin string) ![]string {
-	r := os.execute('${apps_quote_line([bin, 'list'])} 2>/dev/null')
+	r := os.execute('${strict_command_line(bin, ['list'])} 2>/dev/null')
 	if r.exit_code != 0 {
 		return error('powerprofilesctl list failed.')
 	}
@@ -1115,7 +1038,7 @@ fn performance_mode_report(opts PerformanceOptions) CommandResult {
 	if bin.len == 0 {
 		if opts.dry_run {
 			ph := if opts.sub == 'set' { ['set', opts.profile] } else { ['get'] }
-			rep := apps_run_leaf('powerprofilesctl', ph, true)
+			rep := strict_exec('powerprofilesctl', ph, true)
 			return ok_result('apps performance mode', 'would run: ${rep.command_line}',
 				{
 					'command_line': rep.command_line
@@ -1125,7 +1048,7 @@ fn performance_mode_report(opts PerformanceOptions) CommandResult {
 		return fail_result('apps performance mode', 'powerprofilesctl not found. Set HORNERO_POWERPROFILESCTL_BIN.\nExample: horneroctl apps performance mode --dry-run')
 	}
 	if opts.sub == '' {
-		cur := os.execute('${apps_quote_line([bin, 'get'])} 2>/dev/null')
+		cur := os.execute('${strict_command_line(bin, ['get'])} 2>/dev/null')
 		profiles := performance_mode_profiles(bin) or { []string{} }
 		current := cur.output.trim_space()
 		mut lines := []string{}
@@ -1149,7 +1072,7 @@ fn performance_mode_report(opts PerformanceOptions) CommandResult {
 	}
 	profiles := performance_mode_profiles(bin) or {
 		if opts.dry_run {
-			rep := apps_run_leaf(bin, ['set', opts.profile], true)
+			rep := strict_exec(bin, ['set', opts.profile], true)
 			return ok_result('apps performance mode set', 'would run: ${rep.command_line}',
 				{
 					'command_line': rep.command_line
@@ -1163,7 +1086,7 @@ fn performance_mode_report(opts PerformanceOptions) CommandResult {
 		known := if profiles.len > 0 { profiles[0] } else { 'balanced' }
 		return fail_result('apps performance mode set', 'unknown profile: ${opts.profile} (available: ${profiles.join(', ')}).\nExample: horneroctl apps performance mode set ${known} --dry-run')
 	}
-	rep := apps_run_leaf(bin, ['set', opts.profile], opts.dry_run)
+	rep := strict_exec(bin, ['set', opts.profile], opts.dry_run)
 	if opts.dry_run {
 		return ok_result('apps performance mode set', 'would run: ${rep.command_line}',
 			{

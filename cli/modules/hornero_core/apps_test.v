@@ -34,8 +34,7 @@ fn test_apps_leaf_and_helper_execute_literal_arguments() {
 	os.mkdir_all(dir) or { assert false }
 	sentinel := os.join_path(dir, 'shell-injection-ran')
 	payload := '; touch ${sentinel}'
-	for rep in [apps_run_leaf('/usr/bin/printf', ['%s', payload], false),
-		apps_run_helper('/usr/bin/printf', ['%s', payload], false)] {
+	for rep in [strict_exec('/usr/bin/printf', ['%s', payload], false)] {
 		assert rep.ok
 		assert rep.output == payload
 		assert rep.command_line.contains("'${payload}'")

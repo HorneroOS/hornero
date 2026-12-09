@@ -85,7 +85,7 @@ mkdir -p "$SHOT_IMG" "$SHOT_LOGS"
 "$ROOT/scripts/compose.sh" --manifest "$MANIFEST" \
   --work "$COMPOSE_WORK" --dest "$COMPOSE_DEST" --yes \
   >/dev/null || fail "host compose.sh --yes"
-CTL="$ROOT/cli/build/horneroctl"
+CTL="$ROOT/cli/out/horneroctl"
 [[ -x $CTL ]] || fail "horneroctl binary missing after compose"
 pass "host composition built"
 

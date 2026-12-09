@@ -294,13 +294,18 @@ pub fn agent_usage_record_json(r AgentUsageRecord) map[string]json2.Any {
 	return m
 }
 
-// agent_usage_encode renders records as one normalized JSON array.
-pub fn agent_usage_encode(records []AgentUsageRecord) string {
+// agent_usage_records_array converts normalized records into JSON values.
+pub fn agent_usage_records_array(records []AgentUsageRecord) []json2.Any {
 	mut arr := []json2.Any{cap: records.len}
 	for r in records {
 		arr << json2.Any(agent_usage_record_json(r))
 	}
-	return json2.encode(arr, escape_unicode: true)
+	return arr
+}
+
+// agent_usage_encode renders records as one normalized JSON array.
+pub fn agent_usage_encode(records []AgentUsageRecord) string {
+	return json2.encode(agent_usage_records_array(records), escape_unicode: true)
 }
 
 fn agent_usage_num(has bool, v i64) string {
@@ -911,13 +916,20 @@ pub fn agent_usage_render(records []AgentUsageRecord) CommandResult {
 			lines << '${r.provider}: ${r.status} — ${r.errors.join('; ')}'
 		}
 	}
+	arr := agent_usage_records_array(records)
 	data['providers'] = providers.join(',')
 	data['count'] = records.len.str()
-	data['records'] = agent_usage_encode(records)
+	data['records'] = json2.encode(arr, escape_unicode: true)
+	mut payload := map[string]json2.Any{}
+	payload['schemaVersion'] = json2.Any(agent_usage_schema_version)
+	payload['providers'] = json2.Any(providers.map(json2.Any(it)))
+	payload['count'] = json2.Any(records.len)
+	payload['records'] = json2.Any(arr)
 	return CommandResult{
 		command: 'agent usage'
 		ok:      any_ok
 		message: lines.join('\n')
 		data:    data
+		payload: payload
 	}
 }

@@ -36,3 +36,16 @@ fn test_github_fail_record_never_zero_fills() {
 	assert 'totalContributions' !in r
 	assert 'prsCreated' !in r
 }
+
+fn test_github_render_includes_typed_payload_records() {
+	mut rec := github_base_record('stats')
+	rec['status'] = 'ok'
+	rec['account'] = 'octocat'
+	res := github_render('github stats', 'stats', [rec], false)
+	assert res.ok
+	assert res.data['account'] == 'octocat'
+	assert 'records' in res.payload
+	assert (res.payload['records'] or { json2.Any('') }) is []json2.Any
+	assert (res.payload['count'] or { json2.Any(0) }).int() == 1
+	assert !(res.payload['stale'] or { json2.Any(true) }).bool()
+}

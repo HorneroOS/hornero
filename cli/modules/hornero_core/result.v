@@ -1,5 +1,7 @@
 module hornero_core
 
+import x.json2
+
 // RenderMode selects the output shape. Global flags: --json, --quiet.
 pub enum RenderMode {
 	human
@@ -15,6 +17,7 @@ pub:
 	ok      bool
 	message string
 	data    map[string]string
+	payload map[string]json2.Any
 }
 
 pub fn ok_result(command string, message string, data map[string]string) CommandResult {
@@ -23,6 +26,18 @@ pub fn ok_result(command string, message string, data map[string]string) Command
 		ok:      true
 		message: message
 		data:    data
+	}
+}
+
+// ok_result_payload builds an ok CommandResult carrying native typed JSON
+// values under `payload` alongside string compatibility keys in `data`.
+pub fn ok_result_payload(command string, message string, data map[string]string, payload map[string]json2.Any) CommandResult {
+	return CommandResult{
+		command: command
+		ok:      true
+		message: message
+		data:    data
+		payload: payload
 	}
 }
 

@@ -3,6 +3,42 @@ module hornero_cli
 import hornero_core
 import x.json2
 
+struct CommandResultWire {
+	command string
+	ok      bool
+	message string
+	data    map[string]string
+}
+
+struct CommandResultPayloadWire {
+	command string
+	ok      bool
+	message string
+	data    map[string]string
+	payload map[string]json2.Any
+}
+
+// command_result_json encodes CommandResult cleanly: commands without typed
+// payload emit the compact 4-field envelope, while commands populating
+// `payload` emit native nested JSON values directly under `payload`.
+pub fn command_result_json(result hornero_core.CommandResult) string {
+	if result.payload.len == 0 {
+		return json2.encode(CommandResultWire{
+			command: result.command
+			ok:      result.ok
+			message: result.message
+			data:    result.data
+		}, escape_unicode: true)
+	}
+	return json2.encode(CommandResultPayloadWire{
+		command: result.command
+		ok:      result.ok
+		message: result.message
+		data:    result.data
+		payload: result.payload
+	}, escape_unicode: true)
+}
+
 // render writes a CommandResult to stdout per mode and returns the exit code.
 pub fn render(result hornero_core.CommandResult, mode hornero_core.RenderMode) int {
 	match mode {
@@ -13,7 +49,7 @@ pub fn render(result hornero_core.CommandResult, mode hornero_core.RenderMode) i
 			return hornero_core.err_user('command.failed', result.message).exit_code()
 		}
 		.json {
-			println(json2.encode(result, escape_unicode: true))
+			println(command_result_json(result))
 			if result.ok {
 				return 0
 			}

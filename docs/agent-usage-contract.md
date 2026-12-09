@@ -28,8 +28,9 @@ constrained *verified* window instead.
 ## Record (schemaVersion 2)
 
 `horneroctl agent usage [id] [--force-refresh] --json` returns the
-standard envelope; `data.records` is the JSON array below and flat
-`usage.<provider>.*` keys mirror the headline fields.
+standard envelope; `payload.records` carries the native JSON array
+directly (no double-parsing required), while `data.records` and flat
+`usage.<provider>.*` keys preserve string compatibility mirrors.
 
 | Field | Meaning |
 | --- | --- |

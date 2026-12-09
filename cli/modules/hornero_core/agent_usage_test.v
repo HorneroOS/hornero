@@ -214,6 +214,9 @@ fn test_agent_usage_render_never_zeros_on_error() {
 	assert mixed.ok
 	assert mixed.data['providers'] == 'codex,muse'
 	assert mixed.data['usage.muse.totalTokens'] == '4'
+	assert 'records' in mixed.payload
+	assert (mixed.payload['records'] or { json2.Any('') }) is []json2.Any
+	assert (mixed.payload['count'] or { json2.Any(0) }).int() == 2
 }
 
 fn test_apply_muse_quota_fixture() {
