@@ -5,6 +5,8 @@ permissions:
 
 on:
   workflow_dispatch:
+  schedule:
+    - cron: '0 6 * * *'
   push:
     branches: [main]
     paths:
@@ -84,6 +86,7 @@ jobs:
       - name: Lint composition docs
         run: npx --yes markdownlint-cli@0.50.1 manifests/README.md profiles/README.md editions/README.md releases/v0.1.0-draft-checklist.md releases/v0.2.0-preview2-checklist.md releases/v0.2.0-preview19-checklist.md docs/*.md
   pin-freshness:
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
