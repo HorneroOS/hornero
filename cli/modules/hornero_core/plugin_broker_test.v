@@ -375,3 +375,37 @@ fn test_plugin_broker_v2_missing_baseline_and_escalation_fail_closed_while_v1_co
 		false, false)
 	assert v1_exec.ok, v1_exec.message
 }
+
+fn test_plugin_broker_compositor_parity_niri_and_hyprland() {
+	keys := ['NIRI_SOCKET', 'HYPRLAND_INSTANCE_SIGNATURE', 'XDG_CURRENT_DESKTOP', 'WAYLAND_DISPLAY',
+		'XDG_RUNTIME_DIR', 'HORNERO_HYPRCTL_BIN', 'HORNERO_NIRI_BIN']
+	mut saved := map[string]string{}
+	for k in keys {
+		saved[k] = os.getenv(k)
+		os.unsetenv(k)
+	}
+	defer {
+		for k in keys {
+			if saved[k].len == 0 {
+				os.unsetenv(k)
+			} else {
+				os.setenv(k, saved[k], true)
+			}
+		}
+	}
+
+	os.setenv('HYPRLAND_INSTANCE_SIGNATURE', 'sig-1', true)
+	hl := plugin_broker_argv('window_list', '') or { panic(err) }
+	assert hl[1..] == ['clients', '-j']
+	hf := plugin_broker_argv('window_focus', '0xdeadbeef') or { panic(err) }
+	assert hf[1..] == ['dispatch', 'focuswindow', 'address:0xdeadbeef']
+
+	os.setenv('NIRI_SOCKET', '/tmp/niri-broker.sock', true)
+	nl := plugin_broker_argv('window_list', '') or { panic(err) }
+	assert nl[1..] == ['msg', '--json', 'windows']
+	nf := plugin_broker_argv('window_focus', '77') or { panic(err) }
+	assert nf[1..] == ['msg', 'action', 'focus-window', '--id', '77']
+	if _ := plugin_broker_argv('window_focus', '0xdeadbeef') {
+		assert false, 'Niri plugin window_focus must reject Hyprland hex address'
+	}
+}

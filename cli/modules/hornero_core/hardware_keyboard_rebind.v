@@ -292,14 +292,18 @@ pub fn keyboard_rebind_set_report(opts RebindSetOptions) CommandResult {
 		return rebind_fail('Could not write ${user_path}: ${err.msg()}')
 	}
 	mut live := 'live apply skipped (hyprctl unavailable)'
-	bin := resolve_hyprctl_bin()
-	if bin.len > 0 {
-		r1 := hyprctl_keyword(bin, 'unbind', unbind_rhs)
-		r2 := hyprctl_keyword(bin, 'bind', hypr_bind_rhs(replacement))
-		live = if r1.ok && r2.ok {
-			'applied live via hyprctl keyword'
-		} else {
-			'live apply failed; the override file loads on next Hyprland start'
+	if !compositor_allows_hyprctl_live() {
+		live = 'live apply skipped (active compositor is ${detect_compositor()})'
+	} else {
+		bin := resolve_hyprctl_bin()
+		if bin.len > 0 {
+			r1 := hyprctl_keyword(bin, 'unbind', unbind_rhs)
+			r2 := hyprctl_keyword(bin, 'bind', hypr_bind_rhs(replacement))
+			live = if r1.ok && r2.ok {
+				'applied live via hyprctl keyword'
+			} else {
+				'live apply failed; the override file loads on next Hyprland start'
+			}
 		}
 	}
 	return ok_result('hardware keyboard rebind', 'Rebound ${old_combo} -> ${new_combo} (${target.dispatcher}). ${live}', {
@@ -408,28 +412,30 @@ pub fn keyboard_rebind_reset_report(dry_run bool, yes bool) CommandResult {
 	os.write_file(user_path, rebind_header) or {
 		return rebind_fail('Could not write ${user_path}: ${err.msg()}')
 	}
-	bin := resolve_hyprctl_bin()
-	if bin.len > 0 {
-		lines := user_text.split('\n')
-		mut i := 0
-		for i < lines.len {
-			line := lines[i].trim_space()
-			if line.starts_with('unbind =') && i + 1 < lines.len {
-				pair := parse_bind_entries(line + '\n' + lines[i + 1])
-				if pair.len == 2 {
-					old_e := pair[0]
-					new_e := pair[1]
-					hyprctl_keyword(bin, 'unbind', hypr_mods_arg(new_e.mods) + ', ' + new_e.key)
-					for d in parse_bind_entries(defaults_text) {
-						if bind_combo(d) == bind_combo(old_e) {
-							hyprctl_keyword(bin, 'bind', hypr_bind_rhs(d))
+	if compositor_allows_hyprctl_live() {
+		bin := resolve_hyprctl_bin()
+		if bin.len > 0 {
+			lines := user_text.split('\n')
+			mut i := 0
+			for i < lines.len {
+				line := lines[i].trim_space()
+				if line.starts_with('unbind =') && i + 1 < lines.len {
+					pair := parse_bind_entries(line + '\n' + lines[i + 1])
+					if pair.len == 2 {
+						old_e := pair[0]
+						new_e := pair[1]
+						hyprctl_keyword(bin, 'unbind', hypr_mods_arg(new_e.mods) + ', ' + new_e.key)
+						for d in parse_bind_entries(defaults_text) {
+							if bind_combo(d) == bind_combo(old_e) {
+								hyprctl_keyword(bin, 'bind', hypr_bind_rhs(d))
+							}
 						}
 					}
+					i += 2
+					continue
 				}
-				i += 2
-				continue
+				i++
 			}
-			i++
 		}
 	}
 	return ok_result('hardware keyboard rebind', 'Removed ${binds.len} override(s); factory keybindings restored.', {

@@ -206,6 +206,14 @@ fn test_build_agent_sandbox_argv_allow_git_auth_keeps_gnupg_and_aws_blocked() {
 	// Non-git secrets remain strictly masked and rejected.
 	assert find_arg_single(argv, '--tmpfs', '${home}/.gnupg') >= 0
 	assert find_arg_single(argv, '--tmpfs', '${home}/.aws') >= 0
+	for blocked_ws in [ssh_dir, gh_dir] {
+		if _ := build_agent_sandbox_argv(spec, blocked_ws, AgentSandboxOptions{
+			home_dir:       home
+			allow_git_auth: true
+		}) {
+			assert false, 'expected ${blocked_ws} workspace to stay rejected even with allow_git_auth'
+		}
+	}
 	if _ := build_agent_sandbox_argv(spec, ws, AgentSandboxOptions{
 		home_dir:       home
 		allow_git_auth: true

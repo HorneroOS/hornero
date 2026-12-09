@@ -68,6 +68,137 @@ pub:
 	focused   bool
 }
 
+pub struct CompositorWorkspace {
+pub:
+	id      string
+	name    string
+	output  string
+	focused bool
+}
+
+// CompositorBackend is the typed IPC abstraction for Wayland compositors
+// implemented by Hyprland and Niri (plus honest unsupported fallbacks).
+pub interface CompositorBackend {
+	kind() CompositorKind
+	capabilities() []string
+	list_monitors() ![]CompositorMonitor
+	list_windows() ![]CompositorWindow
+	focus_window(id string) !
+	active_workspace() !CompositorWorkspace
+}
+
+pub struct HyprlandCompositorBackend {}
+
+pub fn (_ HyprlandCompositorBackend) kind() CompositorKind {
+	return .hyprland
+}
+
+pub fn (_ HyprlandCompositorBackend) capabilities() []string {
+	return compositor_capabilities(.hyprland)
+}
+
+pub fn (_ HyprlandCompositorBackend) list_monitors() ![]CompositorMonitor {
+	return compositor_list_monitors(.hyprland)
+}
+
+pub fn (_ HyprlandCompositorBackend) list_windows() ![]CompositorWindow {
+	return compositor_list_windows(.hyprland)
+}
+
+pub fn (_ HyprlandCompositorBackend) focus_window(id string) ! {
+	compositor_focus_window(.hyprland, id)!
+}
+
+pub fn (_ HyprlandCompositorBackend) active_workspace() !CompositorWorkspace {
+	return compositor_active_workspace(.hyprland)
+}
+
+pub struct NiriCompositorBackend {}
+
+pub fn (_ NiriCompositorBackend) kind() CompositorKind {
+	return .niri
+}
+
+pub fn (_ NiriCompositorBackend) capabilities() []string {
+	return compositor_capabilities(.niri)
+}
+
+pub fn (_ NiriCompositorBackend) list_monitors() ![]CompositorMonitor {
+	return compositor_list_monitors(.niri)
+}
+
+pub fn (_ NiriCompositorBackend) list_windows() ![]CompositorWindow {
+	return compositor_list_windows(.niri)
+}
+
+pub fn (_ NiriCompositorBackend) focus_window(id string) ! {
+	compositor_focus_window(.niri, id)!
+}
+
+pub fn (_ NiriCompositorBackend) active_workspace() !CompositorWorkspace {
+	return compositor_active_workspace(.niri)
+}
+
+pub struct UnsupportedCompositorBackend {
+pub:
+	detected CompositorKind
+}
+
+pub fn (b UnsupportedCompositorBackend) kind() CompositorKind {
+	return b.detected
+}
+
+pub fn (b UnsupportedCompositorBackend) capabilities() []string {
+	return compositor_capabilities(b.detected)
+}
+
+pub fn (b UnsupportedCompositorBackend) list_monitors() ![]CompositorMonitor {
+	return compositor_list_monitors(b.detected)
+}
+
+pub fn (b UnsupportedCompositorBackend) list_windows() ![]CompositorWindow {
+	return compositor_list_windows(b.detected)
+}
+
+pub fn (b UnsupportedCompositorBackend) focus_window(id string) ! {
+	compositor_focus_window(b.detected, id)!
+}
+
+pub fn (b UnsupportedCompositorBackend) active_workspace() !CompositorWorkspace {
+	return compositor_active_workspace(b.detected)
+}
+
+// compositor_backend returns the CompositorBackend implementation for `kind`.
+pub fn compositor_backend(kind CompositorKind) CompositorBackend {
+	return match kind {
+		.hyprland { HyprlandCompositorBackend{} }
+		.niri { NiriCompositorBackend{} }
+		else {
+			UnsupportedCompositorBackend{
+				detected: kind
+			}
+		}
+	}
+}
+
+// active_compositor_backend resolves the running session's CompositorBackend.
+// Env-presence detection runs first so nested sessions (Niri inside Hyprland)
+// and test overrides are never shadowed by a parent Wayland socket owner.
+pub fn active_compositor_backend() CompositorBackend {
+	env_kind := detect_compositor()
+	if env_kind != .unknown {
+		return compositor_backend(env_kind)
+	}
+	return compositor_backend(detect_compositor_detailed().kind)
+}
+
+// compositor_allows_hyprctl_live reports whether Hyprland-only live IPC
+// (`hyprctl reload` / `hyprctl keyword`) is permitted in this session.
+// Explicit non-Hyprland compositors (Niri, Sway, Mango, etc.) return false.
+pub fn compositor_allows_hyprctl_live() bool {
+	return active_compositor_backend().kind() in [.hyprland, .unknown]
+}
+
 // CompositorEnv carries every session hint used by verified detection.
 pub struct CompositorEnv {
 pub:
@@ -567,6 +698,46 @@ pub fn parse_niri_windows_json(raw string) ![]CompositorWindow {
 	return out
 }
 
+// compositor_list_windows_argv builds the command argv to list open windows
+// on the given compositor.
+pub fn compositor_list_windows_argv(kind CompositorKind) ![]string {
+	match kind {
+		.hyprland {
+			bin := resolve_hyprctl_bin()
+			exe := if bin.len > 0 { bin } else { 'hyprctl' }
+			return [exe, 'clients', '-j']
+		}
+		.niri {
+			bin := resolve_niri_bin()
+			exe := if bin.len > 0 { bin } else { 'niri' }
+			return [exe, 'msg', '--json', 'windows']
+		}
+		.mango, .sway, .scroll, .miracle, .labwc {
+			return error('compositor ${kind} detected; window listing is not implemented yet')
+		}
+		.unknown {
+			return error('unsupported or undetected compositor')
+		}
+	}
+}
+
+fn compositor_validate_hypr_window_id(id string) ! {
+	if id.len < 3 || !id.starts_with('0x') {
+		return error('window_focus needs a Hyprland window address like 0x1234abcd')
+	}
+	for ch in id[2..] {
+		if !ch.is_digit() && !(ch >= `a` && ch <= `f`) && !(ch >= `A` && ch <= `F`) {
+			return error('window_focus address must be hex')
+		}
+	}
+}
+
+fn compositor_validate_niri_window_id(id string) ! {
+	if id.len == 0 || !id.bytes().all(it >= `0` && it <= `9`) {
+		return error('window_focus on Niri needs a numeric window id like 42')
+	}
+}
+
 // compositor_focus_window_argv builds the command argv to focus a window on the given compositor.
 pub fn compositor_focus_window_argv(kind CompositorKind, id string) ![]string {
 	clean_id := id.trim_space()
@@ -575,17 +746,129 @@ pub fn compositor_focus_window_argv(kind CompositorKind, id string) ![]string {
 	}
 	match kind {
 		.hyprland {
+			compositor_validate_hypr_window_id(clean_id)!
 			bin := resolve_hyprctl_bin()
 			exe := if bin.len > 0 { bin } else { 'hyprctl' }
 			return [exe, 'dispatch', 'focuswindow', 'address:${clean_id}']
 		}
 		.niri {
+			compositor_validate_niri_window_id(clean_id)!
 			bin := resolve_niri_bin()
 			exe := if bin.len > 0 { bin } else { 'niri' }
 			return [exe, 'msg', 'action', 'focus-window', '--id', clean_id]
 		}
 		.mango, .sway, .scroll, .miracle, .labwc {
 			return error('compositor ${kind} detected; window focus is not implemented yet')
+		}
+		.unknown {
+			return error('unsupported or undetected compositor')
+		}
+	}
+}
+
+// parse_hypr_active_workspace_json parses `hyprctl activeworkspace -j`.
+pub fn parse_hypr_active_workspace_json(raw string) !CompositorWorkspace {
+	decoded := json2.decode[json2.Any](raw) or {
+		return error('failed to parse hyprctl activeworkspace JSON: ${err}')
+	}
+	m := decoded.as_map()
+	id_val := m['id'] or { json2.Any('') }.str()
+	mut name := m['name'] or { json2.Any('') }.str()
+	if name.len == 0 {
+		name = id_val
+	}
+	if id_val.len == 0 && name.len == 0 {
+		return error('hyprctl activeworkspace JSON missing workspace id/name')
+	}
+	output := m['monitor'] or { json2.Any('') }.str()
+	return CompositorWorkspace{
+		id:      id_val
+		name:    name
+		output:  output
+		focused: true
+	}
+}
+
+// parse_niri_workspaces_json parses `niri msg --json workspaces` and returns
+// the uniquely focused workspace across outputs, falling back to an active
+// workspace only when none is focused.
+pub fn parse_niri_workspaces_json(raw string) !CompositorWorkspace {
+	decoded := json2.decode[json2.Any](raw) or {
+		return error('failed to parse niri workspaces JSON: ${err}')
+	}
+	arr := decoded.as_array()
+	mut fallback_active := ?CompositorWorkspace(none)
+	for item in arr {
+		m := item.as_map()
+		is_focused := m['is_focused'] or { json2.Any(false) }.bool()
+		is_active := m['is_active'] or { json2.Any(false) }.bool()
+		if !is_focused && !is_active {
+			continue
+		}
+		id_val := m['id'] or { json2.Any('') }.str()
+		mut name := ''
+		if name_any := m['name'] {
+			if name_any !is json2.Null {
+				name = name_any.str()
+			}
+		}
+		if name.len == 0 {
+			idx := m['idx'] or { json2.Any('') }.str()
+			name = if idx.len > 0 { idx } else { id_val }
+		}
+		output := m['output'] or { json2.Any('') }.str()
+		ws := CompositorWorkspace{
+			id:      id_val
+			name:    name
+			output:  output
+			focused: is_focused
+		}
+		if is_focused {
+			return ws
+		}
+		if fallback_active == none {
+			fallback_active = ws
+		}
+	}
+	if active_ws := fallback_active {
+		return active_ws
+	}
+	return error('niri workspaces JSON has no active/focused workspace')
+}
+
+// compositor_active_workspace queries the active workspace on the given compositor.
+pub fn compositor_active_workspace(kind CompositorKind) !CompositorWorkspace {
+	match kind {
+		.hyprland {
+			bin := resolve_hyprctl_bin()
+			if bin.len == 0 {
+				return error('hyprctl not found on PATH')
+			}
+			res := run_exec(ExecSpec{
+				prog: bin
+				args: ['activeworkspace', '-j']
+			})
+			if res.exit_code != 0 {
+				return error('hyprctl activeworkspace -j failed: ${res.output.trim_space()}')
+			}
+			return parse_hypr_active_workspace_json(res.output)
+		}
+		.niri {
+			bin := resolve_niri_bin()
+			if bin.len == 0 {
+				return error('niri not found on PATH')
+			}
+			res := run_exec(ExecSpec{
+				prog: bin
+				args: ['msg', '--json', 'workspaces']
+			})
+			if res.exit_code != 0 {
+				return error('niri msg --json workspaces failed: ${res.output.trim_space()}')
+			}
+			return parse_niri_workspaces_json(res.output)
+		}
+		.mango, .sway, .scroll, .miracle, .labwc {
+			return error('compositor ${kind} detected; workspace query is not implemented yet')
 		}
 		.unknown {
 			return error('unsupported or undetected compositor')
@@ -676,6 +959,19 @@ pub fn compositor_list_windows(kind CompositorKind) ![]CompositorWindow {
 // compositor_focus_window focuses a window by compositor-specific ID.
 pub fn compositor_focus_window(kind CompositorKind, id string) ! {
 	argv := compositor_focus_window_argv(kind, id)!
+	match kind {
+		.hyprland {
+			if resolve_hyprctl_bin().len == 0 {
+				return error('hyprctl not found on PATH')
+			}
+		}
+		.niri {
+			if resolve_niri_bin().len == 0 {
+				return error('niri not found on PATH')
+			}
+		}
+		else {}
+	}
 	res := run_exec(ExecSpec{
 		prog: argv[0]
 		args: argv[1..]

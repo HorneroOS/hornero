@@ -61,7 +61,11 @@ fn keyboard_settings_native_bin() string {
 // detect_session mirrors horneroctl hardware keyboard session detection:
 // Hyprland signature first, then Wayland, i3, else X11.
 fn detect_session() string {
-	if os.getenv('HYPRLAND_INSTANCE_SIGNATURE').len > 0 {
+	comp := detect_compositor()
+	if comp == .niri {
+		return 'wayland'
+	}
+	if comp == .hyprland || os.getenv('HYPRLAND_INSTANCE_SIGNATURE').len > 0 {
 		return 'hyprland'
 	}
 	if os.getenv('WAYLAND_DISPLAY').len > 0 {

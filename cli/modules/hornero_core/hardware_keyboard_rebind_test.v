@@ -137,3 +137,31 @@ fn test_rebind_dry_run_writes_nothing() {
 	assert !os.is_file(hx_rebind_root + '/keybindings-user.conf')
 	rebind_test_teardown()
 }
+
+fn test_rebind_niri_session_skips_hyprctl() {
+	saved_niri := os.getenv('NIRI_SOCKET')
+	saved_hypr := os.getenv('HYPRLAND_INSTANCE_SIGNATURE')
+	defer {
+		if saved_niri.len == 0 {
+			os.unsetenv('NIRI_SOCKET')
+		} else {
+			os.setenv('NIRI_SOCKET', saved_niri, true)
+		}
+		if saved_hypr.len == 0 {
+			os.unsetenv('HYPRLAND_INSTANCE_SIGNATURE')
+		} else {
+			os.setenv('HYPRLAND_INSTANCE_SIGNATURE', saved_hypr, true)
+		}
+		rebind_test_teardown()
+	}
+	rebind_test_setup()
+	os.setenv('NIRI_SOCKET', '/tmp/niri-rebind-test.sock', true)
+	rep := keyboard_rebind_set_report(RebindSetOptions{
+		old_combo: 'SUPER + Return'
+		new_combo: 'SUPER + X'
+		yes:       true
+	})
+	assert rep.ok, rep.message
+	assert rep.message.contains('active compositor is niri')
+	assert !os.is_file(hx_rebind_root + '/calls')
+}
