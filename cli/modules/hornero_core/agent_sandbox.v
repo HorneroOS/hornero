@@ -131,7 +131,7 @@ pub fn build_agent_sandbox_argv(spec AgentSpec, workspace string, opts AgentSand
 		|| is_under_path(clean_home, clean_workspace)) {
 		return error('workspace cannot expose the entire home directory: ${workspace}')
 	}
-	if is_under_excluded_credential_path_opts(clean_workspace, clean_home, opts.allow_git_auth) {
+	if is_under_excluded_credential_path_opts(clean_workspace, clean_home, false) {
 		return error('workspace cannot point to an excluded credential directory: ${workspace}')
 	}
 

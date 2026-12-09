@@ -280,4 +280,10 @@ esac
 	if _ := sb.active_workspace() {
 		assert false, 'sway active_workspace must return unsupported error'
 	}
+
+	// Multi-output Niri workspaces: prefer uniquely focused workspace and handle null name.
+	multi := parse_niri_workspaces_json('[{"id":1,"idx":1,"name":"unfocused","output":"DP-1","is_active":true,"is_focused":false},{"id":2,"idx":2,"name":null,"output":"eDP-1","is_active":true,"is_focused":true}]') or {
+		panic(err)
+	}
+	assert multi.id == '2' && multi.name == '2' && multi.output == 'eDP-1' && multi.focused
 }

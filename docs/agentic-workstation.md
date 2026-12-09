@@ -85,8 +85,10 @@ horneroctl agent run <id> --sandbox [--workspace <dir>] [--no-net] [--allow-git-
   `~/.config/BraveSoftware`) are excluded and masked with `tmpfs`; passing
   any of them (or `$HOME` or `/`) as `--workspace` is rejected even with
   `--dry-run`.
-- **`--no-net`:** isolates networking via `--unshare-net` for offline
-  or local-model runs.
+- **`--no-net`:** isolates networking via `--unshare-net` (including host
+  loopback) for offline runs; any local model used under `--no-net` must
+  run inside the sandbox network namespace or use a separate connection
+  arrangement.
 - **`--allow-git-auth`:** explicit opt-in mounting `~/.ssh`,
   `~/.config/gh`, `~/.config/git`, and `~/.gitconfig` read-only (plus
   `SSH_AUTH_SOCK` when set) while keeping `~/.gnupg`, `~/.aws`, and

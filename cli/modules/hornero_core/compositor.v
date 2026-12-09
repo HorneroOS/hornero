@@ -196,7 +196,7 @@ pub fn active_compositor_backend() CompositorBackend {
 // (`hyprctl reload` / `hyprctl keyword`) is permitted in this session.
 // Explicit non-Hyprland compositors (Niri, Sway, Mango, etc.) return false.
 pub fn compositor_allows_hyprctl_live() bool {
-	return detect_compositor() in [.hyprland, .unknown]
+	return active_compositor_backend().kind() in [.hyprland, .unknown]
 }
 
 // CompositorEnv carries every session hint used by verified detection.
@@ -790,12 +790,14 @@ pub fn parse_hypr_active_workspace_json(raw string) !CompositorWorkspace {
 }
 
 // parse_niri_workspaces_json parses `niri msg --json workspaces` and returns
-// the focused/active workspace.
+// the uniquely focused workspace across outputs, falling back to an active
+// workspace only when none is focused.
 pub fn parse_niri_workspaces_json(raw string) !CompositorWorkspace {
 	decoded := json2.decode[json2.Any](raw) or {
 		return error('failed to parse niri workspaces JSON: ${err}')
 	}
 	arr := decoded.as_array()
+	mut fallback_active := ?CompositorWorkspace(none)
 	for item in arr {
 		m := item.as_map()
 		is_focused := m['is_focused'] or { json2.Any(false) }.bool()
@@ -804,18 +806,32 @@ pub fn parse_niri_workspaces_json(raw string) !CompositorWorkspace {
 			continue
 		}
 		id_val := m['id'] or { json2.Any('') }.str()
-		mut name := m['name'] or { json2.Any('') }.str()
+		mut name := ''
+		if name_any := m['name'] {
+			if name_any !is json2.Null {
+				name = name_any.str()
+			}
+		}
 		if name.len == 0 {
 			idx := m['idx'] or { json2.Any('') }.str()
 			name = if idx.len > 0 { idx } else { id_val }
 		}
 		output := m['output'] or { json2.Any('') }.str()
-		return CompositorWorkspace{
+		ws := CompositorWorkspace{
 			id:      id_val
 			name:    name
 			output:  output
-			focused: true
+			focused: is_focused
 		}
+		if is_focused {
+			return ws
+		}
+		if fallback_active == none {
+			fallback_active = ws
+		}
+	}
+	if active_ws := fallback_active {
+		return active_ws
 	}
 	return error('niri workspaces JSON has no active/focused workspace')
 }
