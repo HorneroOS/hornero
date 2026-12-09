@@ -74,11 +74,30 @@ jobs:
       # is a human custody step (docs/RELEASE_SIGNING.md).
       - name: Signing smoke test
         run: bash scripts/test-signing.sh
+      - name: Verify committed release GPG key is not expired or revoked
+        run: |
+          set -euo pipefail
+          pubkey="packaging/keys/hornero-release.pub.asc"
+          [ -s "${pubkey}" ]
+          now="$(date -u +%s)"
+          pub_line="$(gpg --batch --with-colons --show-keys "${pubkey}" | awk -F: '$1 == "pub" { print; exit }')"
+          [ -n "${pub_line}" ]
+          validity="$(printf '%s' "${pub_line}" | cut -d: -f2)"
+          expires="$(printf '%s' "${pub_line}" | cut -d: -f7)"
+          if [ "${validity}" = "e" ] || [ "${validity}" = "r" ]; then
+            echo "FAIL: committed release key is expired or revoked (validity=${validity})" >&2
+            exit 1
+          fi
+          if [ -n "${expires}" ] && [ "${expires}" -le "${now}" ]; then
+            echo "FAIL: committed release key expired at epoch ${expires} (now=${now})" >&2
+            exit 1
+          fi
+          echo "OK: committed release GPG key valid (expires=${expires:-never})"
 
   aur-gpg-regression:
     name: AUR GPG fresh-install regression
     runs-on: ubuntu-latest
-    container: archlinux:base-devel
+    container: archlinux:base-devel@sha256:4ae23828f35c51930f5c86bb48832100e371907cd9762bd1a1ff5dcee6dae062
     permissions:
       contents: read
     steps:
@@ -97,7 +116,7 @@ jobs:
           # Clone the AUR git tree instead of the snapshot tarball: the
           # tarball is CDN-cached and can lag the published PKGBUILD.
           useradd -m builder
-          pacman -Sy --noconfirm git >/dev/null
+          pacman -Syu --noconfirm git >/dev/null
           git clone --depth 1 https://aur.archlinux.org/horneroctl-bin.git \
             /tmp/aur-snapshot/horneroctl-bin
           chown -R builder:builder /tmp/aur-snapshot

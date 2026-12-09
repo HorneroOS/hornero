@@ -40,7 +40,11 @@ def test_release_stays_draft_until_signed_assets_verify():
     upload = next(
         step for step in jobs["build"]["steps"] if step.get("name") == "Upload release asset"
     )
-    publish = jobs["publish-release"]["steps"][0]
+    publish = next(
+        step
+        for step in jobs["publish-release"]["steps"]
+        if step.get("name") == "Publish draft after every asset verifies"
+    )
     for step in (upload, publish):
         assert step["env"]["RELEASE_TAG"] == release_tag_expression
         assert '"${RELEASE_TAG}"' in step["run"]
