@@ -200,12 +200,15 @@ fn test_compositor_doctor_checks_honest() {
 }
 
 fn test_run_doctor_niri_session_has_no_hyprland_warnings() {
-	saved := doctor_test_save_env(['NIRI_SOCKET', 'HYPRLAND_INSTANCE_SIGNATURE', 'XDG_CURRENT_DESKTOP'])
+	saved := doctor_test_save_env(['NIRI_SOCKET', 'HYPRLAND_INSTANCE_SIGNATURE', 'XDG_CURRENT_DESKTOP',
+		'WAYLAND_DISPLAY', 'XDG_RUNTIME_DIR'])
 	defer {
 		doctor_test_restore_env(saved)
 	}
 	os.unsetenv('HYPRLAND_INSTANCE_SIGNATURE')
 	os.unsetenv('XDG_CURRENT_DESKTOP')
+	os.unsetenv('WAYLAND_DISPLAY')
+	os.unsetenv('XDG_RUNTIME_DIR')
 	os.setenv('NIRI_SOCKET', '/tmp/niri-doctor-test.sock', true)
 	checks := run_doctor()
 	names := checks.map(it.name)

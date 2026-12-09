@@ -173,19 +173,23 @@ pub fn compositor_backend(kind CompositorKind) CompositorBackend {
 	return match kind {
 		.hyprland { HyprlandCompositorBackend{} }
 		.niri { NiriCompositorBackend{} }
-		else { UnsupportedCompositorBackend{
-			detected: kind
-		} }
+		else {
+			UnsupportedCompositorBackend{
+				detected: kind
+			}
+		}
 	}
 }
 
 // active_compositor_backend resolves the running session's CompositorBackend.
+// Env-presence detection runs first so nested sessions (Niri inside Hyprland)
+// and test overrides are never shadowed by a parent Wayland socket owner.
 pub fn active_compositor_backend() CompositorBackend {
-	det := detect_compositor_detailed()
-	if det.kind != .unknown {
-		return compositor_backend(det.kind)
+	env_kind := detect_compositor()
+	if env_kind != .unknown {
+		return compositor_backend(env_kind)
 	}
-	return compositor_backend(detect_compositor())
+	return compositor_backend(detect_compositor_detailed().kind)
 }
 
 // compositor_allows_hyprctl_live reports whether Hyprland-only live IPC

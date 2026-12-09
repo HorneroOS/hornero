@@ -24,8 +24,8 @@ fn test_broker_catalogue_is_typed_and_closed() {
 }
 
 fn test_broker_argv_validation() {
-	keys := ['NIRI_SOCKET', 'HYPRLAND_INSTANCE_SIGNATURE', 'XDG_CURRENT_DESKTOP',
-		'HORNERO_HYPRCTL_BIN', 'HORNERO_NIRI_BIN']
+	keys := ['NIRI_SOCKET', 'HYPRLAND_INSTANCE_SIGNATURE', 'XDG_CURRENT_DESKTOP', 'WAYLAND_DISPLAY',
+		'XDG_RUNTIME_DIR', 'HORNERO_HYPRCTL_BIN', 'HORNERO_NIRI_BIN']
 	mut saved := map[string]string{}
 	for k in keys {
 		saved[k] = os.getenv(k)

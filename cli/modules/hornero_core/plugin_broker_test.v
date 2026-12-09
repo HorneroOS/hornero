@@ -377,8 +377,8 @@ fn test_plugin_broker_v2_missing_baseline_and_escalation_fail_closed_while_v1_co
 }
 
 fn test_plugin_broker_compositor_parity_niri_and_hyprland() {
-	keys := ['NIRI_SOCKET', 'HYPRLAND_INSTANCE_SIGNATURE', 'XDG_CURRENT_DESKTOP',
-		'HORNERO_HYPRCTL_BIN', 'HORNERO_NIRI_BIN']
+	keys := ['NIRI_SOCKET', 'HYPRLAND_INSTANCE_SIGNATURE', 'XDG_CURRENT_DESKTOP', 'WAYLAND_DISPLAY',
+		'XDG_RUNTIME_DIR', 'HORNERO_HYPRCTL_BIN', 'HORNERO_NIRI_BIN']
 	mut saved := map[string]string{}
 	for k in keys {
 		saved[k] = os.getenv(k)
