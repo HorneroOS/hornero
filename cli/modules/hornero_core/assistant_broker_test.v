@@ -24,6 +24,23 @@ fn test_broker_catalogue_is_typed_and_closed() {
 }
 
 fn test_broker_argv_validation() {
+	keys := ['NIRI_SOCKET', 'HYPRLAND_INSTANCE_SIGNATURE', 'XDG_CURRENT_DESKTOP',
+		'HORNERO_HYPRCTL_BIN', 'HORNERO_NIRI_BIN']
+	mut saved := map[string]string{}
+	for k in keys {
+		saved[k] = os.getenv(k)
+		os.unsetenv(k)
+	}
+	defer {
+		for k in keys {
+			if saved[k].len == 0 {
+				os.unsetenv(k)
+			} else {
+				os.setenv(k, saved[k], true)
+			}
+		}
+	}
+
 	argv := assistant_broker_argv('theme_set', 'hornero-signal-day') or { panic(err) }
 	assert argv == ['horneroctl', 'appearance', 'theme', 'set', 'hornero-signal-day', '--yes']
 	if _ := assistant_broker_argv('theme_set', 'vapor-dreams') {
@@ -32,13 +49,35 @@ fn test_broker_argv_validation() {
 	if _ := assistant_broker_argv('theme_set', 'hornero-signal-day; rm -rf /') {
 		assert false, 'injection-shaped theme must be rejected'
 	}
+	if _ := assistant_broker_argv('notify', '') {
+		assert false, 'empty notify must be rejected'
+	}
+
+	// Hyprland routing via compositor.v
+	os.setenv('HYPRLAND_INSTANCE_SIGNATURE', 'test-sig', true)
+	h_list := assistant_broker_argv('window_list', '') or { panic(err) }
+	assert h_list[1..] == ['clients', '-j']
 	if _ := assistant_broker_argv('window_focus', 'window:1;evil') {
 		assert false, 'non-hex window address must be rejected'
 	}
-	focus := assistant_broker_argv('window_focus', '0x1a2b') or { panic(err) }
-	assert focus[focus.len - 1] == 'address:0x1a2b'
-	if _ := assistant_broker_argv('notify', '') {
-		assert false, 'empty notify must be rejected'
+	h_focus := assistant_broker_argv('window_focus', '0x1a2b') or { panic(err) }
+	assert h_focus[1..] == ['dispatch', 'focuswindow', 'address:0x1a2b']
+
+	// Niri routing via compositor.v (takes precedence over inherited Hyprland env)
+	os.setenv('NIRI_SOCKET', '/tmp/niri-test.sock', true)
+	n_list := assistant_broker_argv('window_list', '') or { panic(err) }
+	assert n_list[1..] == ['msg', '--json', 'windows']
+	if _ := assistant_broker_argv('window_focus', 'window:1;evil') {
+		assert false, 'non-numeric Niri window id must be rejected'
+	}
+	n_focus := assistant_broker_argv('window_focus', '42') or { panic(err) }
+	assert n_focus[1..] == ['msg', 'action', 'focus-window', '--id', '42']
+
+	// Unsupported compositor returns clean capability error (never raw hyprctl)
+	if _ := assistant_broker_argv_for(.sway, 'window_list', '') {
+		assert false, 'sway window_list must fail cleanly'
+	} else {
+		assert !err.msg().contains('hyprctl')
 	}
 }
 

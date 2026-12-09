@@ -262,7 +262,7 @@ fn parse_live_binds(raw string) ([]LiveBind, bool) {
 }
 
 fn read_live_binds() ([]LiveBind, bool) {
-	if os.getenv('HORNERO_KEYBINDS_NO_LIVE') == '1' {
+	if os.getenv('HORNERO_KEYBINDS_NO_LIVE') == '1' || !compositor_allows_hyprctl_live() {
 		return []LiveBind{}, false
 	}
 	bin := resolve_hyprctl_bin()
@@ -480,6 +480,9 @@ fn keybinds_write_overlay(remaps []KeybindRemap) ! {
 fn keybinds_reload() string {
 	if os.getenv('HORNERO_KEYBINDS_NO_RELOAD') == '1' {
 		return 'saved; Hyprland reload skipped (HORNERO_KEYBINDS_NO_RELOAD=1)'
+	}
+	if !compositor_allows_hyprctl_live() {
+		return 'saved; Hyprland reload skipped (active compositor is ${detect_compositor()})'
 	}
 	bin := resolve_hyprctl_bin()
 	if bin.len == 0 {

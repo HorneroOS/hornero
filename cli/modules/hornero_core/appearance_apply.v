@@ -116,9 +116,11 @@ fn default_pack_extras(id string, gtk_theme string, name string) {
 
 // default_reload asks Hyprland and running terminals to re-read colours.
 fn default_reload() {
-	hc := resolve_hyprctl_bin()
-	if hc.len > 0 {
-		strict_exec(hc, ['reload'], false)
+	if compositor_allows_hyprctl_live() {
+		hc := resolve_hyprctl_bin()
+		if hc.len > 0 {
+			strict_exec(hc, ['reload'], false)
+		}
 	}
 	pk := resolve_pkill_bin()
 	strict_exec(pk, ['-SIGUSR1', '-x', 'kitty'], false)

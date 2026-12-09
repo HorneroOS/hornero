@@ -51,6 +51,12 @@ pub fn assistant_broker_tool(name string) (AssistantBrokerTool, bool) {
 // assistant_broker_argv returns literal argv for a tool, or an error for
 // anything outside the catalogue or with unsafe arguments.
 pub fn assistant_broker_argv(tool string, arg string) ![]string {
+	return assistant_broker_argv_for(active_compositor_backend().kind(), tool, arg)
+}
+
+// assistant_broker_argv_for builds literal argv for a tool against a specific
+// compositor kind, routing window actions through compositor.v.
+pub fn assistant_broker_argv_for(kind CompositorKind, tool string, arg string) ![]string {
 	match tool {
 		'screenshot' {
 			return ['grim', '<workspace>/screenshot-<timestamp>.png']
@@ -62,18 +68,10 @@ pub fn assistant_broker_argv(tool string, arg string) ![]string {
 			return ['horneroctl', 'appearance', 'theme', 'set', arg, '--yes']
 		}
 		'window_list' {
-			return ['hyprctl', 'clients', '-j']
+			return compositor_list_windows_argv(kind)
 		}
 		'window_focus' {
-			if arg.len < 3 || !arg.starts_with('0x') {
-				return error('window_focus needs a window address like 0x1234abcd')
-			}
-			for ch in arg[2..] {
-				if !ch.is_digit() && !(ch >= `a` && ch <= `f`) {
-					return error('window_focus address must be hex')
-				}
-			}
-			return ['hyprctl', 'dispatch', 'focuswindow', 'address:${arg}']
+			return compositor_focus_window_argv(kind, arg)
 		}
 		'notify' {
 			if arg.len == 0 || arg.len > 200 {

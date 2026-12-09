@@ -1,5 +1,8 @@
 module hornero_core
 
+import os
+import time
+
 fn test_detect_compositor_from_env() {
 	assert detect_compositor_from_env('abc123', '', '') == .hyprland
 	assert detect_compositor_from_env('', '/run/user/1000/niri.sock', '') == .niri
@@ -78,6 +81,22 @@ fn test_compositor_focus_window_argv() {
 	}
 	if _ := compositor_focus_window_argv(.hyprland, '   ') {
 		assert false, 'expected error for empty window id'
+	}
+	if _ := compositor_focus_window_argv(.hyprland, 'window:1;evil') {
+		assert false, 'expected error for non-hex Hyprland window id'
+	}
+	if _ := compositor_focus_window_argv(.niri, '0xdeadbeef') {
+		assert false, 'expected error for non-numeric Niri window id'
+	}
+	if _ := compositor_focus_window_argv(.niri, '42;evil') {
+		assert false, 'expected error for injection-shaped Niri window id'
+	}
+	h_list := compositor_list_windows_argv(.hyprland) or { panic(err) }
+	assert h_list[1..] == ['clients', '-j']
+	n_list := compositor_list_windows_argv(.niri) or { panic(err) }
+	assert n_list[1..] == ['msg', '--json', 'windows']
+	if _ := compositor_list_windows_argv(.sway) {
+		assert false, 'sway window listing must stay not-implemented'
 	}
 }
 
@@ -173,5 +192,92 @@ fn test_compositor_detect_result_honest_wlr() {
 	assert compositor_capabilities(.unknown).len == 0
 	if _ := compositor_focus_window_argv(.sway, '1') {
 		assert false, 'sway focus must stay not-implemented'
+	}
+}
+
+fn test_compositor_backend_parity_hyprland_and_niri() {
+	root := os.join_path(os.temp_dir(), 'hx-compositor-parity-${os.getpid()}-${time.now().unix_nano()}')
+	bin_dir := os.join_path(root, 'bin')
+	os.mkdir_all(bin_dir) or { assert false }
+	saved_hypr := os.getenv('HORNERO_HYPRCTL_BIN')
+	saved_niri := os.getenv('HORNERO_NIRI_BIN')
+	defer {
+		if saved_hypr.len == 0 {
+			os.unsetenv('HORNERO_HYPRCTL_BIN')
+		} else {
+			os.setenv('HORNERO_HYPRCTL_BIN', saved_hypr, true)
+		}
+		if saved_niri.len == 0 {
+			os.unsetenv('HORNERO_NIRI_BIN')
+		} else {
+			os.setenv('HORNERO_NIRI_BIN', saved_niri, true)
+		}
+		os.rmdir_all(root) or {}
+	}
+
+	calls_log := os.join_path(root, 'calls.log')
+	hypr_bin := os.join_path(bin_dir, 'hyprctl')
+	niri_bin := os.join_path(bin_dir, 'niri')
+	os.write_file(hypr_bin, '#!/bin/sh
+echo "hyprctl:\$*" >> "${calls_log}"
+case "\$1" in
+  monitors) echo \'[{"name":"eDP-1","width":1920,"height":1080,"scale":1.5,"focused":true}]\' ;;
+  clients) echo \'[{"address":"0x1a2b","title":"Terminal","class":"kitty","workspace":{"id":1,"name":"1"},"focusHistoryID":0}]\' ;;
+  activeworkspace) echo \'{"id":1,"name":"1","monitor":"eDP-1"}\' ;;
+  dispatch) exit 0 ;;
+  *) exit 1 ;;
+esac
+') or { assert false }
+	os.write_file(niri_bin, '#!/bin/sh
+echo "niri:\$*" >> "${calls_log}"
+case "\$*" in
+  "msg --json outputs") echo \'{"eDP-1":{"name":"eDP-1","logical":{"width":1920,"height":1080,"scale":1.5},"focused":true}}\' ;;
+  "msg --json windows") echo \'[{"id":42,"title":"Terminal","app_id":"kitty","workspace_id":1,"is_focused":true}]\' ;;
+  "msg --json workspaces") echo \'[{"id":1,"idx":1,"name":"1","output":"eDP-1","is_focused":true,"is_active":true}]\' ;;
+  "msg action focus-window --id 42") exit 0 ;;
+  *) exit 1 ;;
+esac
+') or { assert false }
+	os.chmod(hypr_bin, 0o755) or { assert false }
+	os.chmod(niri_bin, 0o755) or { assert false }
+	os.setenv('HORNERO_HYPRCTL_BIN', hypr_bin, true)
+	os.setenv('HORNERO_NIRI_BIN', niri_bin, true)
+
+	hb := compositor_backend(.hyprland)
+	nb := compositor_backend(.niri)
+	assert hb.kind() == .hyprland
+	assert nb.kind() == .niri
+	assert hb.capabilities() == nb.capabilities()
+
+	hm := hb.list_monitors() or { panic(err) }
+	nm := nb.list_monitors() or { panic(err) }
+	assert hm == nm
+	assert hm.len == 1 && hm[0].name == 'eDP-1' && hm[0].width == 1920 && hm[0].scale == 1.5
+
+	hw := hb.list_windows() or { panic(err) }
+	nw := nb.list_windows() or { panic(err) }
+	assert hw.len == 1 && nw.len == 1
+	assert hw[0].title == nw[0].title && hw[0].app_id == nw[0].app_id && hw[0].workspace == nw[0].workspace && hw[0].focused == nw[0].focused
+
+	hws := hb.active_workspace() or { panic(err) }
+	nws := nb.active_workspace() or { panic(err) }
+	assert hws == nws
+	assert hws.name == '1' && hws.output == 'eDP-1' && hws.focused
+
+	hb.focus_window('0x1a2b') or { panic(err) }
+	nb.focus_window('42') or { panic(err) }
+	logged := os.read_file(calls_log) or { '' }
+	assert logged.contains('hyprctl:dispatch focuswindow address:0x1a2b')
+	assert logged.contains('niri:msg action focus-window --id 42')
+
+	sb := compositor_backend(.sway)
+	if _ := sb.list_windows() {
+		assert false, 'sway backend must return unsupported error'
+	} else {
+		assert err.msg().contains('not implemented')
+		assert !err.msg().contains('hyprctl')
+	}
+	if _ := sb.active_workspace() {
+		assert false, 'sway active_workspace must return unsupported error'
 	}
 }

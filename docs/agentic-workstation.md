@@ -62,6 +62,38 @@ horneroctl agent launch codex                  # dry-run proposal only
 Recording a default installs and launches nothing. `launch` prints a
 proposal; you run the agent yourself in a terminal.
 
+## Sandboxed coding-agent runner (`agent run --sandbox`)
+
+To launch an installed external coding agent inside an explicit
+bubblewrap (`bwrap`) workspace cage instead of running it directly
+against your full `$HOME`, use:
+
+```bash
+horneroctl agent run <id> --sandbox [--workspace <dir>] [--no-net] [--allow-git-auth] [--dry-run] [-- <args>...]
+```
+
+- **`--sandbox` (required):** `agent run` fails closed without
+  `--sandbox` and never adds auto-approve/YOLO flags.
+- **Filesystem cage:** mounts `/usr`, `/lib`, `/lib64`, `/bin`, `/sbin`,
+  and `/etc` read-only, replaces `$HOME` with an empty `tmpfs`, binds
+  only `--workspace <dir>` (default: current working directory) and the
+  selected agent's own config directory (when present) read-write, and
+  constructs literal argv arrays without shell interpolation.
+- **Credential & browser isolation:** `~/.ssh`, `~/.gnupg`, `~/.aws`,
+  `~/.config/gh`, and browser profile directories (`~/.mozilla`,
+  `~/.config/google-chrome`, `~/.config/chromium`,
+  `~/.config/BraveSoftware`) are excluded and masked with `tmpfs`; passing
+  any of them (or `$HOME` or `/`) as `--workspace` is rejected even with
+  `--dry-run`.
+- **`--no-net`:** isolates networking via `--unshare-net` for offline
+  or local-model runs.
+- **`--allow-git-auth`:** explicit opt-in mounting `~/.ssh`,
+  `~/.config/gh`, `~/.config/git`, and `~/.gitconfig` read-only (plus
+  `SSH_AUTH_SOCK` when set) while keeping `~/.gnupg`, `~/.aws`, and
+  browser profiles blocked.
+- **`--dry-run`:** prints and returns the exact `bwrap` argv without
+  executing anything (`--json` includes `argv_json`).
+
 ## Agent config registry and companion fragments
 
 One canonical, user-owned registry lives at

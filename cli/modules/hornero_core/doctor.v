@@ -93,21 +93,31 @@ pub fn run_doctor() []DoctorCheck {
 	p := resolve_paths()
 	mut checks := []DoctorCheck{}
 	checks << env_check('wayland-session', 'WAYLAND_DISPLAY')
-	compositor := active_compositor()
-	if compositor == 'niri' {
+	comp_kind := active_compositor_backend().kind()
+	if comp_kind == .niri {
 		checks << DoctorCheck{
 			name:   'niri-session'
 			ok:     true
-			detail: 'NIRI_SOCKET is set'
+			detail: 'Niri compositor session is active'
 		}
-		checks << bin_check('niri-ipc', 'niri')
-	} else if compositor == 'hyprland' {
+		checks << bin_check('niri-ipc', compositor_ipc_binary(.niri))
+	} else if comp_kind == .hyprland {
 		checks << DoctorCheck{
 			name:   'hyprland-session'
 			ok:     true
 			detail: 'HYPRLAND_INSTANCE_SIGNATURE is set'
 		}
-		checks << bin_check('hyprland-ctl', 'hyprctl')
+		checks << bin_check('hyprland-ctl', compositor_ipc_binary(.hyprland))
+	} else if comp_kind != .unknown {
+		checks << DoctorCheck{
+			name:   '${comp_kind}-session'
+			ok:     true
+			detail: '${comp_kind} compositor session is active'
+		}
+		ipc_bin := compositor_ipc_binary(comp_kind)
+		if ipc_bin.len > 0 {
+			checks << bin_check('${comp_kind}-ipc', ipc_bin)
+		}
 	} else {
 		checks << DoctorCheck{
 			name:   'compositor-session'
