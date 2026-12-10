@@ -606,3 +606,109 @@ fn test_windows_settings_bounds_and_persistence() {
 	os.rm(hx_hypr_root + '/windows-current') or {}
 	hypr_test_restore_env(saved)
 }
+
+fn test_animation_lua_discovery_and_apply_regenerates_appearance_lua() {
+	saved := hypr_test_save_env(['XDG_CONFIG_HOME', 'XDG_STATE_HOME', 'XDG_CACHE_HOME',
+		'HORNERO_HYPRCTL_BIN', 'HORNERO_HYPR_LUA_DIRS'])
+	hypr_test_setup()
+	os.mkdir_all(hx_hypr_root + '/cache') or { assert false }
+	os.mkdir_all(hx_hypr_root + '/config/hypr/hyprland.lua.d') or { assert false }
+	os.mkdir_all(hx_hypr_root + '/sys-lua') or { assert false }
+	os.write_file(hx_hypr_root + '/config/hypr/hyprland.lua', '-- lua config active\n') or {
+		assert false
+	}
+	os.write_file(hx_hypr_root + '/sys-lua/animations.lua', 'hl.curve("default", {type="bezier", points={{0,0},{1,1}}})\n') or {
+		assert false
+	}
+	os.write_file(hx_hypr_root + '/sys-lua/animations-kawaii.lua', 'hl.curve("kawaii", {type="bezier", points={{0.2,1.3},{0.3,1.0}}})\n') or {
+		assert false
+	}
+	os.write_file(hx_hypr_root + '/config/hypr/hyprland.lua.d/animations-cozy.lua', 'hl.curve("cozy", {type="bezier", points={{0.2,0.8},{0.2,1.0}}})\n') or {
+		assert false
+	}
+	os.setenv('XDG_CONFIG_HOME', hx_hypr_root + '/config', true)
+	os.setenv('XDG_STATE_HOME', hx_hypr_root + '/state', true)
+	os.setenv('XDG_CACHE_HOME', hx_hypr_root + '/cache', true)
+	os.setenv('HORNERO_HYPR_LUA_DIRS', hx_hypr_root + '/config/hypr/hyprland.lua.d:' + hx_hypr_root +
+		'/sys-lua', true)
+	os.setenv('HORNERO_HYPRCTL_BIN', hx_hypr_root + '/bin/hyprctl', true)
+
+	profiles := hypr_animation_profiles()
+	assert 'default' in profiles && 'cozy' in profiles && 'kawaii' in profiles
+
+	r := animation_apply_report(AnimationApplyOptions{
+		profile: 'kawaii'
+		yes:     true
+	})
+	assert r.ok, r.message
+	assert animation_current_profile() == 'kawaii'
+	calls := os.read_file(hx_hypr_root + '/hyprctl-calls') or { '' }
+	assert calls.contains('eval local _f = assert(loadfile(')
+	assert calls.contains('animations-kawaii.lua')
+	app_lua := os.read_file(appearance_hyprland_lua_path()) or { '' }
+	assert app_lua.contains('animations-kawaii.lua')
+
+	os.rm(resolve_hypr_animations_state_file()) or {}
+	os.rm(hx_hypr_root + '/config/hypr/hyprland.lua') or {}
+	hypr_test_restore_env(saved)
+}
+
+fn test_windows_set_extended_fields_and_appearance_lua() {
+	saved := hypr_test_save_env(['XDG_CONFIG_HOME', 'XDG_STATE_HOME', 'XDG_CACHE_HOME',
+		'HORNERO_HYPRCTL_BIN', 'HORNERO_HYPR_WINDOWS_STATE_FILE'])
+	hypr_test_setup()
+	os.mkdir_all(hx_hypr_root + '/cache') or { assert false }
+	os.write_file(hx_hypr_root + '/config/hypr/hyprland.lua', '-- lua config active\n') or {
+		assert false
+	}
+	os.setenv('XDG_CONFIG_HOME', hx_hypr_root + '/config', true)
+	os.setenv('XDG_STATE_HOME', hx_hypr_root + '/state', true)
+	os.setenv('XDG_CACHE_HOME', hx_hypr_root + '/cache', true)
+	os.setenv('HORNERO_HYPRCTL_BIN', hx_hypr_root + '/bin/hyprctl', true)
+	os.setenv('HORNERO_HYPR_WINDOWS_STATE_FILE', hx_hypr_root + '/windows-ext-current', true)
+	os.rm(hx_hypr_root + '/windows-ext-current') or {}
+
+	s := WindowsSettings{
+		gaps_in:          10
+		gaps_out:         22
+		border_size:      2
+		rounding:         18
+		rounding_power:   2.4
+		follow_mouse:     1
+		blur_enabled:     true
+		blur_size:        8
+		blur_passes:      3
+		blur_vibrancy:    0.28
+		shadow_enabled:   true
+		shadow_range:     18
+		shadow_power:     3
+		shadow_offset:    '0 6'
+		active_opacity:   0.97
+		inactive_opacity: 0.92
+		dim_inactive:     false
+		dim_strength:     0.04
+	}
+	rep := windows_apply_report(WindowsApplyOptions{
+		settings: s
+		yes:      true
+	})
+	assert rep.ok, rep.message
+	assert rep.data['blur_enabled'] == 'true'
+	assert rep.data['blur_size'] == '8'
+	assert rep.data['shadow_range'] == '18'
+	assert rep.data['active_opacity'] == '0.97'
+	assert rep.data['rounding_power'] == '2.40'
+
+	restored := windows_restore_value()
+	assert restored.rounding == 18 && restored.blur_size == 8 && restored.shadow_offset == '0 6'
+	assert !restored.dim_inactive
+
+	app_lua := os.read_file(appearance_hyprland_lua_path()) or { '' }
+	assert app_lua.contains('rounding_power = 2.40,')
+	assert app_lua.contains('active_opacity = 0.97,')
+	assert app_lua.contains('offset = "0 6",')
+
+	os.rm(hx_hypr_root + '/windows-ext-current') or {}
+	os.rm(hx_hypr_root + '/config/hypr/hyprland.lua') or {}
+	hypr_test_restore_env(saved)
+}

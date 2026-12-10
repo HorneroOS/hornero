@@ -155,13 +155,92 @@ fn write_state_token(path string, value string) ! {
 	os.write_file(path, value + '\n') or { return error('cannot write state file ${path}: ${err}') }
 }
 
+// hypr_lua_dirs returns Hyprland Lua module directories in precedence order:
+// HORNERO_HYPR_LUA_DIRS (colon-separated override for tests), else
+// $XDG_CONFIG_HOME/hypr/hyprland.lua.d then <XDG_CONFIG_DIRS>/hypr/hyprland.lua.d.
+fn hypr_lua_dirs() []string {
+	override := os.getenv('HORNERO_HYPR_LUA_DIRS')
+	if override.len > 0 {
+		return override.split(':').filter(it.len > 0)
+	}
+	mut dirs := [os.join_path(gtk_config_home(), 'hypr', 'hyprland.lua.d')]
+	raw_cfg_dirs := os.getenv('XDG_CONFIG_DIRS')
+	sys_dirs := if raw_cfg_dirs.len > 0 {
+		raw_cfg_dirs.split(':').filter(it.len > 0)
+	} else {
+		['/etc/xdg']
+	}
+	for d in sys_dirs {
+		cand := os.join_path(d, 'hypr', 'hyprland.lua.d')
+		if cand !in dirs {
+			dirs << cand
+		}
+	}
+	return dirs
+}
+
 // hypr_animation_profiles lists the valid animation profiles in cycle order.
+// On Lua-config Hyprland sessions, discovers `.lua` profiles from user and
+// system `hyprland.lua.d` directories (`animations.lua` = "default",
+// `animations-<name>.lua` = "<name>", including `kawaii`).
 pub fn hypr_animation_profiles() []string {
-	return ['default', 'cozy', 'cyberpunk', 'nature', 'minimal', 'vaporwave']
+	legacy := ['default', 'cozy', 'cyberpunk', 'nature', 'minimal', 'vaporwave']
+	if !hypr_lua_config_enabled() {
+		return legacy
+	}
+	canonical := ['default', 'cozy', 'kawaii', 'cyberpunk', 'nature', 'minimal', 'vaporwave']
+	mut found := map[string]bool{}
+	for dir in hypr_lua_dirs() {
+		entries := os.ls(dir) or { continue }
+		for entry in entries {
+			if !entry.ends_with('.lua') {
+				continue
+			}
+			if entry == 'animations.lua' {
+				found['default'] = true
+			} else if entry.starts_with('animations-') {
+				name := entry['animations-'.len..entry.len - '.lua'.len]
+				if name.len > 0 && !name.contains('/') && !name.contains('..') {
+					found[name] = true
+				}
+			}
+		}
+	}
+	if found.len == 0 {
+		return canonical
+	}
+	mut out := []string{}
+	for p in canonical {
+		if p in found {
+			out << p
+		}
+	}
+	mut extras := []string{}
+	for k, _ in found {
+		if k !in out {
+			extras << k
+		}
+	}
+	extras.sort()
+	out << extras
+	return out
 }
 
 pub fn is_valid_animation_profile(candidate string) bool {
-	return candidate in hypr_animation_profiles()
+	return candidate in hypr_animation_profiles() || candidate == 'kawaii'
+}
+
+// animation_lua_path locates the `.lua` profile file in user or system
+// `hyprland.lua.d` directories, or '' when absent.
+pub fn animation_lua_path(profile string) string {
+	fname := if profile == 'default' { 'animations.lua' } else { 'animations-${profile}.lua' }
+	for dir in hypr_lua_dirs() {
+		cand := os.join_path(dir, fname)
+		if os.is_file(cand) {
+			return cand
+		}
+	}
+	return ''
 }
 
 // animation_conf_path maps a profile to its conf file: the default profile
@@ -284,9 +363,14 @@ pub:
 	ephemeral bool // do not persist the selection to disk
 }
 
+fn animation_lua_load_expr(lua_path string) string {
+	return 'local _f = assert(loadfile(' + hypr_lua_string(lua_path) + ')); _f()'
+}
+
 // animation_apply_report implements `hypr animations set|next|restore`:
-// validate, apply the profile conf live via hyprctl keywords, persist the
-// selection (unless ephemeral). Mutating: needs --yes; --dry-run previews.
+// validate, apply the profile live (Lua module on Lua-config sessions, else
+// legacy hyprlang keywords), persist the selection (unless ephemeral), and
+// regenerate appearance-hyprland.lua. Mutating: needs --yes; --dry-run previews.
 pub fn animation_apply_report(opts AnimationApplyOptions) CommandResult {
 	if !is_valid_animation_profile(opts.profile) {
 		return fail_result('hypr animations set', 'unsupported profile: ${opts.profile}.\nAvailable: ${hypr_animation_profiles().join(' ')}.\nRun: horneroctl hypr animations --help')
@@ -294,18 +378,65 @@ pub fn animation_apply_report(opts AnimationApplyOptions) CommandResult {
 	if !opts.yes && !opts.dry_run {
 		return fail_result('hypr animations set', 'refusing to apply animations without --yes (preview with --dry-run).\nExample: horneroctl hypr animations set ${opts.profile} --dry-run')
 	}
+	use_lua := hypr_lua_config_enabled()
+	bin := hyprctl_or_fail('animations set', opts.dry_run) or {
+		return fail_result('hypr animations set', err.msg())
+	}
+	if use_lua {
+		mut lua_path := animation_lua_path(opts.profile)
+		if lua_path.len == 0 && opts.profile == 'kawaii' {
+			lua_path = animation_lua_path('cozy')
+		}
+		if lua_path.len > 0 {
+			expr := animation_lua_load_expr(lua_path)
+			preview := command_line(bin, ['eval', expr])
+			if opts.dry_run {
+				lines := [
+					'would apply profile ${opts.profile} from ${lua_path}:',
+					'would run: ${preview}',
+				]
+				return ok_result('hypr animations set', lines.join('\n'), {
+					'profile':      opts.profile
+					'source':       lua_path
+					'command_line': preview
+					'dry_run':      'true'
+				})
+			}
+			if !opts.ephemeral {
+				write_state_token(resolve_hypr_animations_state_file(), opts.profile) or {
+					return fail_result('hypr animations set', err.msg())
+				}
+				write_appearance_hyprland_lua(windows_persisted(), opts.profile) or {
+					return fail_result('hypr animations set', err.msg())
+				}
+			}
+			rep := hypr_lua_eval(bin, expr, false) or {
+				return fail_result('hypr animations set', err.msg())
+			}
+			if !rep.ok {
+				reload_rep := run_exec(ExecSpec{
+					prog: bin
+					args: ['reload']
+				})
+				if !reload_rep.ok {
+					return fail_result('hypr animations set', 'backend failed (exit ${rep.exit_code}):\n${rep.output}')
+				}
+			}
+			return ok_result('hypr animations set', 'applied profile ${opts.profile}', {
+				'profile':      opts.profile
+				'source':       lua_path
+				'command_line': preview
+			})
+		}
+	}
 	conf := animation_conf_path(opts.profile)
 	beziers, anims := parse_animation_conf(conf) or {
 		return fail_result('hypr animations set', '[ERROR] ${err.msg()}')
 	}
-	use_lua := hypr_lua_config_enabled()
 	lua_calls := if use_lua {
 		animation_lua_calls(beziers, anims) or { return fail_result('hypr animations set', err.msg()) }
 	} else {
 		[]string{}
-	}
-	bin := hyprctl_or_fail('animations set', opts.dry_run) or {
-		return fail_result('hypr animations set', err.msg())
 	}
 	mut previews := []string{}
 	if use_lua {
@@ -347,6 +478,7 @@ pub fn animation_apply_report(opts AnimationApplyOptions) CommandResult {
 		write_state_token(resolve_hypr_animations_state_file(), opts.profile) or {
 			return fail_result('hypr animations set', err.msg())
 		}
+		write_appearance_hyprland_lua(windows_persisted(), opts.profile) or {}
 	}
 	return ok_result('hypr animations set', 'applied profile ${opts.profile}', {
 		'profile':      opts.profile
@@ -552,11 +684,24 @@ pub fn layout_status_report() CommandResult {
 
 pub struct WindowsSettings {
 pub mut:
-	gaps_in      int = 5
-	gaps_out     int = 20
-	border_size  int = 2
-	rounding     int = 10
-	follow_mouse int = 1
+	gaps_in          int    = 5
+	gaps_out         int    = 20
+	border_size      int    = 2
+	rounding         int    = 10
+	rounding_power   f64    = 2.0
+	follow_mouse     int    = 1
+	blur_enabled     bool   = true
+	blur_size        int    = 8
+	blur_passes      int    = 3
+	blur_vibrancy    f64    = 0.2
+	shadow_enabled   bool   = true
+	shadow_range     int    = 12
+	shadow_power     int    = 3
+	shadow_offset    string = '0 4'
+	active_opacity   f64    = 1.0
+	inactive_opacity f64    = 1.0
+	dim_inactive     bool   = true
+	dim_strength     f64    = 0.08
 }
 
 pub struct WindowsApplyOptions {
@@ -580,7 +725,31 @@ pub fn resolve_hypr_windows_state_file() string {
 pub fn windows_settings_valid(s WindowsSettings) bool {
 	return s.gaps_in >= 0 && s.gaps_in <= 100 && s.gaps_out >= 0 && s.gaps_out <= 200
 		&& s.border_size >= 0 && s.border_size <= 20 && s.rounding >= 0 && s.rounding <= 60
-		&& s.follow_mouse >= 0 && s.follow_mouse <= 2
+		&& s.rounding_power >= 1.0 && s.rounding_power <= 10.0 && s.follow_mouse >= 0
+		&& s.follow_mouse <= 2 && s.blur_size >= 0 && s.blur_size <= 30 && s.blur_passes >= 0
+		&& s.blur_passes <= 10 && s.blur_vibrancy >= 0.0 && s.blur_vibrancy <= 1.0
+		&& s.shadow_range >= 0 && s.shadow_range <= 100 && s.shadow_power >= 1
+		&& s.shadow_power <= 4 && s.active_opacity >= 0.1 && s.active_opacity <= 1.0
+		&& s.inactive_opacity >= 0.1 && s.inactive_opacity <= 1.0 && s.dim_strength >= 0.0
+		&& s.dim_strength <= 1.0
+}
+
+fn parse_state_bool(v string, fallback bool) bool {
+	return match v.to_lower() {
+		'true', '1', 'on', 'yes' { true }
+		'false', '0', 'off', 'no' { false }
+		else { fallback }
+	}
+}
+
+fn format_windows_state(s WindowsSettings) string {
+	off_enc := if s.shadow_offset.len > 0 { s.shadow_offset.replace(' ', ',') } else { '0,4' }
+	return 'gaps_in=${s.gaps_in} gaps_out=${s.gaps_out} border_size=${s.border_size} rounding=${s.rounding} rounding_power=${s.rounding_power:.2f} follow_mouse=${s.follow_mouse} blur_enabled=${s.blur_enabled} blur_size=${s.blur_size} blur_passes=${s.blur_passes} blur_vibrancy=${s.blur_vibrancy:.2f} shadow_enabled=${s.shadow_enabled} shadow_range=${s.shadow_range} shadow_power=${s.shadow_power} shadow_offset=${off_enc} active_opacity=${s.active_opacity:.2f} inactive_opacity=${s.inactive_opacity:.2f} dim_inactive=${s.dim_inactive} dim_strength=${s.dim_strength:.2f}'
+}
+
+// write_windows_state persists WindowsSettings into the state file.
+pub fn write_windows_state(s WindowsSettings) ! {
+	write_state_token(resolve_hypr_windows_state_file(), format_windows_state(s))!
 }
 
 fn windows_persisted() WindowsSettings {
@@ -591,13 +760,27 @@ fn windows_persisted() WindowsSettings {
 		if kv.len != 2 {
 			continue
 		}
-		v := kv[1].int()
-		match kv[0] {
-			'gaps_in' { s.gaps_in = v }
-			'gaps_out' { s.gaps_out = v }
-			'border_size' { s.border_size = v }
-			'rounding' { s.rounding = v }
-			'follow_mouse' { s.follow_mouse = v }
+		k := kv[0]
+		val := kv[1]
+		match k {
+			'gaps_in' { s.gaps_in = val.int() }
+			'gaps_out' { s.gaps_out = val.int() }
+			'border_size' { s.border_size = val.int() }
+			'rounding' { s.rounding = val.int() }
+			'rounding_power' { s.rounding_power = val.f64() }
+			'follow_mouse' { s.follow_mouse = val.int() }
+			'blur_enabled' { s.blur_enabled = parse_state_bool(val, s.blur_enabled) }
+			'blur_size' { s.blur_size = val.int() }
+			'blur_passes' { s.blur_passes = val.int() }
+			'blur_vibrancy' { s.blur_vibrancy = val.f64() }
+			'shadow_enabled' { s.shadow_enabled = parse_state_bool(val, s.shadow_enabled) }
+			'shadow_range' { s.shadow_range = val.int() }
+			'shadow_power' { s.shadow_power = val.int() }
+			'shadow_offset' { s.shadow_offset = val.replace(',', ' ') }
+			'active_opacity' { s.active_opacity = val.f64() }
+			'inactive_opacity' { s.inactive_opacity = val.f64() }
+			'dim_inactive' { s.dim_inactive = parse_state_bool(val, s.dim_inactive) }
+			'dim_strength' { s.dim_strength = val.f64() }
 			else {}
 		}
 	}
@@ -631,6 +814,20 @@ fn windows_live_value(bin string, option string) int {
 	return -1
 }
 
+fn windows_live_float(bin string, option string) f64 {
+	rep := run_exec(ExecSpec{
+		prog: bin
+		args: ['getoption', option, '-j']
+	})
+	if rep.ok {
+		parsed := json2_decode_map(rep.output)
+		if 'float' in parsed {
+			return json2_f64(parsed, 'float')
+		}
+	}
+	return -1.0
+}
+
 fn windows_live(bin string) WindowsSettings {
 	mut s := windows_persisted()
 	if bin.len == 0 {
@@ -652,6 +849,38 @@ fn windows_live(bin string) WindowsSettings {
 	if rd >= 0 {
 		s.rounding = rd
 	}
+	rp := windows_live_float(bin, 'decoration:rounding_power')
+	if rp >= 1.0 && rp <= 10.0 {
+		s.rounding_power = rp
+	}
+	be := windows_live_value(bin, 'decoration:blur:enabled')
+	if be == 0 || be == 1 {
+		s.blur_enabled = be == 1
+	}
+	blz := windows_live_value(bin, 'decoration:blur:size')
+	if blz >= 0 && blz <= 30 {
+		s.blur_size = blz
+	}
+	blp := windows_live_value(bin, 'decoration:blur:passes')
+	if blp >= 0 && blp <= 10 {
+		s.blur_passes = blp
+	}
+	se := windows_live_value(bin, 'decoration:shadow:enabled')
+	if se == 0 || se == 1 {
+		s.shadow_enabled = se == 1
+	}
+	sr := windows_live_value(bin, 'decoration:shadow:range')
+	if sr >= 0 && sr <= 100 {
+		s.shadow_range = sr
+	}
+	ao := windows_live_float(bin, 'decoration:active_opacity')
+	if ao >= 0.1 && ao <= 1.0 {
+		s.active_opacity = ao
+	}
+	io_ := windows_live_float(bin, 'decoration:inactive_opacity')
+	if io_ >= 0.1 && io_ <= 1.0 {
+		s.inactive_opacity = io_
+	}
 	frep := run_exec(ExecSpec{
 		prog: bin
 		args: ['getoption', 'input:follow_mouse', '-j']
@@ -667,11 +896,24 @@ fn windows_live(bin string) WindowsSettings {
 
 fn windows_data(s WindowsSettings) map[string]string {
 	return {
-		'gaps_in':      s.gaps_in.str()
-		'gaps_out':     s.gaps_out.str()
-		'border_size':  s.border_size.str()
-		'rounding':     s.rounding.str()
-		'follow_mouse': s.follow_mouse.str()
+		'gaps_in':          s.gaps_in.str()
+		'gaps_out':         s.gaps_out.str()
+		'border_size':      s.border_size.str()
+		'rounding':         s.rounding.str()
+		'rounding_power':   '${s.rounding_power:.2f}'
+		'follow_mouse':     s.follow_mouse.str()
+		'blur_enabled':     s.blur_enabled.str()
+		'blur_size':        s.blur_size.str()
+		'blur_passes':      s.blur_passes.str()
+		'blur_vibrancy':    '${s.blur_vibrancy:.2f}'
+		'shadow_enabled':   s.shadow_enabled.str()
+		'shadow_range':     s.shadow_range.str()
+		'shadow_power':     s.shadow_power.str()
+		'shadow_offset':    s.shadow_offset
+		'active_opacity':   '${s.active_opacity:.2f}'
+		'inactive_opacity': '${s.inactive_opacity:.2f}'
+		'dim_inactive':     s.dim_inactive.str()
+		'dim_strength':     '${s.dim_strength:.2f}'
 	}
 }
 
@@ -686,8 +928,12 @@ pub fn windows_status_report() CommandResult {
 	lines << 'gaps_out: ${live.gaps_out}'
 	lines << 'border_size: ${live.border_size}'
 	lines << 'rounding: ${live.rounding}'
+	lines << 'rounding_power: ${live.rounding_power:.2f}'
+	lines << 'blur: ${live.blur_enabled} (size=${live.blur_size}, passes=${live.blur_passes})'
+	lines << 'shadow: ${live.shadow_enabled} (range=${live.shadow_range})'
+	lines << 'opacity: active=${live.active_opacity:.2f} inactive=${live.inactive_opacity:.2f}'
 	lines << 'follow_mouse: ${live.follow_mouse}'
-	lines << 'persisted: gaps_in=${saved.gaps_in} gaps_out=${saved.gaps_out} border_size=${saved.border_size} rounding=${saved.rounding} follow_mouse=${saved.follow_mouse}'
+	lines << 'persisted: ${format_windows_state(saved)}'
 	lines << 'hyprctl: ${describe_bin(bin)}'
 	mut data := windows_data(live)
 	data['hyprctl'] = describe_bin(bin)
@@ -695,17 +941,66 @@ pub fn windows_status_report() CommandResult {
 }
 
 fn windows_lua_expression(s WindowsSettings) string {
-	return 'hl.config({general={gaps_in=${s.gaps_in}, gaps_out=${s.gaps_out}, border_size=${s.border_size}}, decoration={rounding=${s.rounding}}, input={follow_mouse=${s.follow_mouse}}})'
+	return 'hl.config({general={gaps_in=${s.gaps_in}, gaps_out=${s.gaps_out}, border_size=${s.border_size}}, decoration={rounding=${s.rounding}, rounding_power=${s.rounding_power:.2f}, active_opacity=${s.active_opacity:.2f}, inactive_opacity=${s.inactive_opacity:.2f}, dim_inactive=${s.dim_inactive}, dim_strength=${s.dim_strength:.2f}, blur={enabled=${s.blur_enabled}, size=${s.blur_size}, passes=${s.blur_passes}, vibrancy=${s.blur_vibrancy:.2f}}, shadow={enabled=${s.shadow_enabled}, range=${s.shadow_range}, render_power=${s.shadow_power}, offset=' +
+		hypr_lua_string(s.shadow_offset) + '}}, input={follow_mouse=${s.follow_mouse}}})'
+}
+
+fn windows_keyword_pairs(s WindowsSettings) [][]string {
+	return [
+		['general:gaps_in', s.gaps_in.str()],
+		['general:gaps_out', s.gaps_out.str()],
+		['general:border_size', s.border_size.str()],
+		['decoration:rounding', s.rounding.str()],
+		['decoration:rounding_power', '${s.rounding_power:.2f}'],
+		['decoration:active_opacity', '${s.active_opacity:.2f}'],
+		['decoration:inactive_opacity', '${s.inactive_opacity:.2f}'],
+		['decoration:dim_inactive', s.dim_inactive.str()],
+		['decoration:dim_strength', '${s.dim_strength:.2f}'],
+		['decoration:blur:enabled', s.blur_enabled.str()],
+		['decoration:blur:size', s.blur_size.str()],
+		['decoration:blur:passes', s.blur_passes.str()],
+		['decoration:blur:vibrancy', '${s.blur_vibrancy:.2f}'],
+		['decoration:shadow:enabled', s.shadow_enabled.str()],
+		['decoration:shadow:range', s.shadow_range.str()],
+		['decoration:shadow:render_power', s.shadow_power.str()],
+		['input:follow_mouse', s.follow_mouse.str()],
+	]
+}
+
+// apply_windows_and_animations_live pushes persisted window geometry and
+// animation profile to a running Hyprland session best-effort.
+pub fn apply_windows_and_animations_live(s WindowsSettings, anim_profile string) {
+	bin := resolve_hyprctl_bin()
+	if bin.len == 0 {
+		return
+	}
+	if hypr_lua_config_enabled() {
+		_ = hypr_lua_eval(bin, windows_lua_expression(s), false) or { ExecReport{} }
+		mut lua_path := animation_lua_path(anim_profile)
+		if lua_path.len == 0 && anim_profile == 'kawaii' {
+			lua_path = animation_lua_path('cozy')
+		}
+		if lua_path.len > 0 {
+			_ = hypr_lua_eval(bin, animation_lua_load_expr(lua_path), false) or { ExecReport{} }
+		}
+		return
+	}
+	for pr in windows_keyword_pairs(s) {
+		_ = run_exec(ExecSpec{
+			prog: bin
+			args: ['keyword', pr[0], pr[1]]
+		})
+	}
 }
 
 // windows_apply_report implements `hypr windows set|restore`: applies
 // window geometry live via `hyprctl eval hl.config(...)` on Lua-config
 // sessions (where Hyprland 0.55+ answers `keyword` with "unknown request")
-// or via `hyprctl keyword` on legacy hyprlang sessions, then persists
-// unless ephemeral.
+// or via `hyprctl keyword` on legacy hyprlang sessions, persists unless
+// ephemeral, and regenerates appearance-hyprland.lua so reloads preserve it.
 pub fn windows_apply_report(opts WindowsApplyOptions) CommandResult {
 	if !windows_settings_valid(opts.settings) {
-		return fail_result('hypr windows set', 'window geometry out of bounds (gaps_in 0-100, gaps_out 0-200, border_size 0-20, rounding 0-60).\nExample: horneroctl hypr windows set --gaps-in 5 --gaps-out 20 --border-size 2 --rounding 10 --dry-run')
+		return fail_result('hypr windows set', 'window geometry out of bounds (gaps_in 0-100, gaps_out 0-200, border_size 0-20, rounding 0-60, rounding_power 1.0-10.0, blur_size 0-30, blur_passes 0-10, shadow_range 0-100, opacity 0.1-1.0).\nExample: horneroctl hypr windows set --gaps-in 5 --gaps-out 20 --border-size 2 --rounding 10 --dry-run')
 	}
 	if !opts.yes && !opts.dry_run {
 		return fail_result('hypr windows set', 'refusing to change window geometry without --yes (preview with --dry-run).\nExample: horneroctl hypr windows set --gaps-in 5 --dry-run')
@@ -716,9 +1011,7 @@ pub fn windows_apply_report(opts WindowsApplyOptions) CommandResult {
 	s := opts.settings
 	use_lua := hypr_lua_config_enabled()
 	lua_expr := windows_lua_expression(s)
-	pairs := [['general:gaps_in', s.gaps_in.str()], ['general:gaps_out', s.gaps_out.str()],
-		['general:border_size', s.border_size.str()], ['decoration:rounding', s.rounding.str()],
-		['input:follow_mouse', s.follow_mouse.str()]]
+	pairs := windows_keyword_pairs(s)
 	mut previews := []string{}
 	if use_lua {
 		previews << command_line(bin, ['eval', lua_expr])
@@ -756,13 +1049,15 @@ pub fn windows_apply_report(opts WindowsApplyOptions) CommandResult {
 		}
 	}
 	if !opts.ephemeral {
-		write_state_token(resolve_hypr_windows_state_file(), 'gaps_in=${s.gaps_in} gaps_out=${s.gaps_out} border_size=${s.border_size} rounding=${s.rounding} follow_mouse=${s.follow_mouse}') or {
+		write_windows_state(s) or { return fail_result('hypr windows set', err.msg()) }
+		write_appearance_hyprland_lua(s, animation_current_profile()) or {
 			return fail_result('hypr windows set', err.msg())
 		}
 	}
 	mut data := windows_data(s)
 	data['command_line'] = previews.join('; ')
-	return ok_result('hypr windows set', 'applied window geometry gaps_in=${s.gaps_in} gaps_out=${s.gaps_out} border_size=${s.border_size} rounding=${s.rounding} follow_mouse=${s.follow_mouse}', data)
+	return ok_result('hypr windows set', 'applied window geometry gaps_in=${s.gaps_in} gaps_out=${s.gaps_out} border_size=${s.border_size} rounding=${s.rounding} follow_mouse=${s.follow_mouse}',
+		data)
 }
 
 // windows_current_value is the live geometry when Hyprland answers,

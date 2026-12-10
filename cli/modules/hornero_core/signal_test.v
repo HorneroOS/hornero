@@ -210,11 +210,13 @@ fn test_hyprlock_conf_is_variables_only() {
 	night := sg_fixture('hornero-signal-night')
 	conf := render_signal_hyprlock_conf(night)
 	lines := conf.split_into_lines().filter(!it.starts_with('#'))
-	assert lines.len == 10
+	assert lines.len == 12
 	for line in lines {
 		assert line.starts_with('$' + 'hs_'), line
 	}
 	assert conf.contains('$' + 'hs_ground = rgba(0c1016ff)')
+	assert conf.contains('$' + 'hs_rounding = ')
+	assert conf.contains('$' + 'hs_border_size = ')
 	glow := night.palette['glow'] or { '' }
 	assert conf.contains('$' + 'hs_glow = rgba(${glow.trim_left('#').to_lower()}ff)')
 	assert !conf.contains('{')

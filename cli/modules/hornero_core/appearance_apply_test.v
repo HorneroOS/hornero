@@ -233,3 +233,59 @@ fn test_ghostty_reload_falls_back_when_user_service_reload_fails() {
 	os.unsetenv('HORNERO_TEST_PKILL_LOG')
 	os.rmdir_all(tmp) or {}
 }
+
+fn test_sync_gtk_recolor_searches_system_data_dirs_fallback() {
+	tmp := os.join_path(os.temp_dir(), 'hornero-recolor-sys')
+	os.rmdir_all(tmp) or {}
+	with_apply_xdg(tmp, fn [tmp] () {
+		sys_share := os.join_path(tmp, 'usr-share')
+		recolor := os.join_path(sys_share, 'themes', 'Hornero-Signal', 'gtk-4.0', 'recolor.css')
+		os.mkdir_all(os.dir(recolor)) or { panic(err) }
+		os.write_file(recolor, '@define-color accent_bg_color #F2AC52;\n') or { panic(err) }
+		old_dirs := os.getenv('XDG_DATA_DIRS')
+		os.setenv('XDG_DATA_DIRS', sys_share, true)
+		defer {
+			if old_dirs.len > 0 {
+				os.setenv('XDG_DATA_DIRS', old_dirs, true)
+			} else {
+				os.unsetenv('XDG_DATA_DIRS')
+			}
+		}
+		sync_gtk_recolor('Hornero-Signal')
+		dest := os.join_path(tmp, 'config', 'gtk-4.0', 'gtk.css')
+		assert os.is_file(dest)
+		assert (os.read_file(dest) or { '' }).contains('#F2AC52')
+	})
+	os.rmdir_all(tmp) or {}
+}
+
+fn test_render_curated_templates_applies_signal_palette_and_survives_release() {
+	tmp := os.join_path(os.temp_dir(), 'hornero-curated-templates')
+	os.rmdir_all(tmp) or {}
+	with_apply_xdg(tmp, fn [tmp] () {
+		tdir := os.join_path(tmp, 'templates')
+		os.mkdir_all(tdir) or { panic(err) }
+		os.write_file(os.join_path(tdir, 'gtk4.json'), '{"schemaVersion":1,"name":"gtk4","template":"gtk4.css.tmpl","output":"\${XDG_CONFIG_HOME}/gtk-4.0/gtk.css","when":"chromatic","adapter":"gtk4"}') or {
+			panic(err)
+		}
+		os.write_file(os.join_path(tdir, 'gtk4.css.tmpl'), '/* Hornero Chromatic — GENERATED */\n@define-color accent_bg_color {{ signal }};\n') or {
+			panic(err)
+		}
+		os.setenv('HORNERO_CHROMATIC_TEMPLATES_DIR', tdir, true)
+		defer {
+			os.unsetenv('HORNERO_CHROMATIC_TEMPLATES_DIR')
+		}
+		apply_live_night()
+		theme := read_signal_scheme() or { panic(err) }
+		written := render_curated_templates(theme)
+		assert written.len == 1
+		gtk4 := os.join_path(tmp, 'config', 'gtk-4.0', 'gtk.css')
+		body := os.read_file(gtk4) or { '' }
+		assert body.contains('Hornero Signal — GENERATED')
+		assert body.contains(theme.role('signal'))
+		// chromatic_release_outputs must NOT remove curated outputs.
+		chromatic_release_outputs()
+		assert os.is_file(gtk4)
+	})
+	os.rmdir_all(tmp) or {}
+}

@@ -472,15 +472,23 @@ const signal_hyprlock_vars = [['hs_ground', 'ground'], ['hs_sunken', 'sunken'], 
 	['hs_ink', 'ink'], ['hs_ink_muted', 'inkMuted'], ['hs_rule_strong', 'ruleStrong'],
 	['hs_signal', 'signal'], ['hs_glow', 'glow'], ['hs_cue', 'cue'], ['hs_alert', 'alert']]
 
-// render_signal_hyprlock_conf renders colors-hyprlock.conf: hyprlang
-// variables only. hyprlock.conf sources it before declaring its widgets,
-// so a refresh never duplicates widgets.
-pub fn render_signal_hyprlock_conf(t SignalTheme) string {
+// render_signal_hyprlock_conf_with_personality renders colors-hyprlock.conf:
+// hyprlang colour variables plus active personality rounding/border_size.
+pub fn render_signal_hyprlock_conf_with_personality(t SignalTheme, p PersonalityProfile) string {
 	mut lines := [signal_header(t, '#')]
 	for pair in signal_hyprlock_vars {
 		lines << '$' + '${pair[0]} = ${hypr_rgba(t.role(pair[1]), 'ff')}'
 	}
+	lines << '$' + 'hs_rounding = ${p.hyprlock.rounding}'
+	lines << '$' + 'hs_border_size = ${p.hyprlock.border_size}'
 	return lines.join('\n') + '\n'
+}
+
+// render_signal_hyprlock_conf renders colors-hyprlock.conf: hyprlang
+// variables only. hyprlock.conf sources it before declaring its widgets,
+// so a refresh never duplicates widgets.
+pub fn render_signal_hyprlock_conf(t SignalTheme) string {
+	return render_signal_hyprlock_conf_with_personality(t, resolve_active_personality_profile())
 }
 
 // render_signal_kitty renders a kitty colour file (the smart-color copy;

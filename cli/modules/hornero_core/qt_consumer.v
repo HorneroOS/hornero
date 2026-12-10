@@ -236,6 +236,56 @@ fn qt_set_managed_keys(text string, scheme_path string) string {
 	return out.join('\n') + '\n'
 }
 
+// qt_resolve_icon_theme picks the icon theme for a SignalTheme: the pack's
+// explicit iconTheme when readable, else Papirus (light) / Papirus-Dark (dark).
+pub fn qt_resolve_icon_theme(theme SignalTheme) string {
+	if pack := read_pack_map(theme.id) {
+		icon := pack_str(pack, 'iconTheme')
+		if icon.len > 0 {
+			return icon
+		}
+	}
+	return if theme.mode == 'light' { 'Papirus' } else { 'Papirus-Dark' }
+}
+
+// qt_set_icon_theme updates or inserts icon_theme under [Appearance].
+fn qt_set_icon_theme(text string, icon_theme string) string {
+	if icon_theme.len == 0 {
+		return text
+	}
+	mut out := []string{}
+	mut in_app := false
+	mut seen := false
+	for line in text.split_into_lines() {
+		s := line.trim_space()
+		mut next := line
+		if s.starts_with('[') {
+			in_app = s == '[Appearance]'
+		} else if in_app && s.starts_with('icon_theme=') {
+			next = 'icon_theme=${icon_theme}'
+			seen = true
+		}
+		out << next
+	}
+	if !seen {
+		mut idx := -1
+		for i, item in out {
+			if item.trim_space() == '[Appearance]' {
+				idx = i
+				break
+			}
+		}
+		if idx >= 0 {
+			out.insert(idx + 1, 'icon_theme=${icon_theme}')
+		} else {
+			mut head := ['[Appearance]', 'icon_theme=${icon_theme}', '']
+			head << out
+			out = head.clone()
+		}
+	}
+	return out.join('\n') + '\n'
+}
+
 // qt_conf_class classifies an existing config: managed | stale | user-palette.
 fn qt_conf_class(text string, our_scheme string) string {
 	palette := qt_ini_value(text, 'Appearance', 'custom_palette')
@@ -411,7 +461,9 @@ pub fn qt_sync_toolkit(toolkit string, theme SignalTheme, dry_run bool) QtSyncRe
 		}
 	}
 	base := if has_conf { existing } else { qt_base_conf(toolkit) }
-	next_conf := qt_ensure_default_fonts(qt_set_managed_keys(base, scheme_path))
+	icon_theme := qt_resolve_icon_theme(theme)
+	next_conf := qt_ensure_default_fonts(qt_set_icon_theme(qt_set_managed_keys(base, scheme_path),
+		icon_theme))
 	scheme_changed := (os.read_file(scheme_path) or { '' }) != rendered
 	conf_changed := next_conf != existing
 	if !scheme_changed && !conf_changed {
@@ -656,4 +708,294 @@ pub fn qt_doctor_checks() []DoctorCheck {
 		}
 	}
 	return checks
+}
+
+// --- Unified Font Sync (GTK3/4 + gsettings + Qt6/5) -------------------------
+
+fn qt_format_font_entry(family string, size int) string {
+	return '"${family},${size},-1,5,400,0,0,0,0,0,0,0,0,0,0,1"'
+}
+
+fn qt_set_fonts_ini(text string, sans string, mono string, size int) string {
+	want_general := if sans.len > 0 { qt_format_font_entry(sans, size) } else { '' }
+	want_fixed := if mono.len > 0 { qt_format_font_entry(mono, size) } else { '' }
+	lines := text.split_into_lines()
+	mut in_fonts := false
+	mut has_fonts_group := false
+	mut last_general_idx := -1
+	mut last_fixed_idx := -1
+	for i, line in lines {
+		s := line.trim_space()
+		if s.starts_with('[') {
+			in_fonts = s == '[Fonts]'
+			if in_fonts {
+				has_fonts_group = true
+			}
+		} else if in_fonts {
+			if eq := s.index('=') {
+				k := s[..eq].trim_space()
+				if k == 'general' {
+					last_general_idx = i
+				} else if k == 'fixed' {
+					last_fixed_idx = i
+				}
+			}
+		}
+	}
+	mut out := lines.clone()
+	if want_general.len > 0 && last_general_idx >= 0 {
+		out[last_general_idx] = 'general=${want_general}'
+	}
+	if want_fixed.len > 0 && last_fixed_idx >= 0 {
+		out[last_fixed_idx] = 'fixed=${want_fixed}'
+	}
+	mut missing := []string{}
+	if want_general.len > 0 && last_general_idx < 0 {
+		missing << 'general=${want_general}'
+	}
+	if want_fixed.len > 0 && last_fixed_idx < 0 {
+		missing << 'fixed=${want_fixed}'
+	}
+	if missing.len > 0 {
+		if has_fonts_group {
+			mut idx := -1
+			for i, item in out {
+				if item.trim_space() == '[Fonts]' {
+					idx = i
+					break
+				}
+			}
+			if idx >= 0 {
+				for i, entry in missing {
+					out.insert(idx + 1 + i, entry)
+				}
+			}
+		} else {
+			if out.len > 0 && out.last().trim_space().len > 0 {
+				out << ''
+			}
+			out << '[Fonts]'
+			out << missing
+		}
+	}
+	return out.join('\n') + '\n'
+}
+
+// qt_sync_fonts writes [Fonts] general/fixed into qt6ct.conf and qt5ct.conf
+// when installed and not opted out.
+pub fn qt_sync_fonts(sans string, mono string, size int, dry_run bool) []QtSyncReport {
+	mut reports := []QtSyncReport{}
+	for toolkit in qt_toolkits {
+		if qt_policy(toolkit) == 'off' {
+			reports << QtSyncReport{
+				toolkit: toolkit
+				status:  'off'
+				detail:  'opted out (${toolkit}Consumer=off)'
+			}
+			continue
+		}
+		if !qt_toolkit_present(toolkit) {
+			reports << QtSyncReport{
+				toolkit: toolkit
+				status:  'not-installed'
+				detail:  '${toolkit} not installed'
+			}
+			continue
+		}
+		conf := qt_conf_file(toolkit)
+		existing := os.read_file(conf) or { '' }
+		base := if os.is_file(conf) { existing } else { qt_base_conf(toolkit) }
+		next_conf := qt_set_fonts_ini(base, sans, mono, size)
+		if next_conf == existing {
+			reports << QtSyncReport{
+				toolkit: toolkit
+				status:  'unchanged'
+				detail:  '${toolkit} fonts unchanged'
+			}
+			continue
+		}
+		if dry_run {
+			reports << QtSyncReport{
+				toolkit: toolkit
+				status:  'synced'
+				detail:  'would update [Fonts] in ${conf}'
+				changed: true
+			}
+			continue
+		}
+		write_file_atomic(conf, next_conf) or {
+			reports << QtSyncReport{
+				toolkit: toolkit
+				status:  'error'
+				detail:  err.msg()
+			}
+			continue
+		}
+		reports << QtSyncReport{
+			toolkit: toolkit
+			status:  'synced'
+			detail:  'updated [Fonts] in ${conf}'
+			changed: true
+		}
+	}
+	return reports
+}
+
+fn parse_gtk_font_spec(spec string) (string, int) {
+	trimmed := spec.trim_space()
+	if trimmed.len == 0 {
+		return '', 0
+	}
+	parts := trimmed.split(' ')
+	if parts.len >= 2 {
+		last := parts.last()
+		sz := last.int()
+		if sz > 0 && sz.str() == last {
+			return parts[..parts.len - 1].join(' ').trim_space(), sz
+		}
+	}
+	return trimmed, 0
+}
+
+fn parse_qt_font_spec(spec string) (string, int) {
+	clean := spec.trim_space().trim('"').trim("'")
+	if clean.len == 0 {
+		return '', 0
+	}
+	parts := clean.split(',')
+	fam := parts[0].trim_space()
+	sz := if parts.len >= 2 { parts[1].trim_space().int() } else { 0 }
+	return fam, sz
+}
+
+fn read_current_fonts() (string, string, int) {
+	mut sans := ''
+	mut mono := ''
+	mut size := 0
+	gtk_spec := gtk_ini_get(resolve_gtk3_file(), 'gtk-font-name')
+	g_fam, g_sz := parse_gtk_font_spec(gtk_spec)
+	if g_fam.len > 0 {
+		sans = g_fam
+	}
+	if g_sz > 0 {
+		size = g_sz
+	}
+	qt_raw := os.read_file(qt_conf_file('qt6ct')) or { '' }
+	if qt_raw.len > 0 {
+		q_gen, q_gsz := parse_qt_font_spec(qt_ini_value(qt_raw, 'Fonts', 'general'))
+		q_fix, q_fsz := parse_qt_font_spec(qt_ini_value(qt_raw, 'Fonts', 'fixed'))
+		if sans.len == 0 && q_gen.len > 0 {
+			sans = q_gen
+		}
+		if q_fix.len > 0 {
+			mono = q_fix
+		}
+		if size == 0 && q_gsz > 0 {
+			size = q_gsz
+		} else if size == 0 && q_fsz > 0 {
+			size = q_fsz
+		}
+	}
+	if sans.len == 0 {
+		sans = 'IBM Plex Sans'
+	}
+	if mono.len == 0 {
+		mono = 'IBM Plex Mono'
+	}
+	if size == 0 {
+		size = 11
+	}
+	return sans, mono, size
+}
+
+pub struct AppearanceFontsOptions {
+pub:
+	action  string // status | set
+	sans    string
+	mono    string
+	size    int // 0 = preserve current
+	dry_run bool
+	yes     bool
+}
+
+// appearance_fonts_report implements `horneroctl appearance fonts <status|set>`.
+pub fn appearance_fonts_report(opts AppearanceFontsOptions) CommandResult {
+	cur_sans, cur_mono, cur_size := read_current_fonts()
+	match opts.action {
+		'status', 'get' {
+			lines := [
+				'sans : ${cur_sans}',
+				'mono : ${cur_mono}',
+				'size : ${cur_size}pt',
+			]
+			return ok_result('appearance fonts status', lines.join('\n'), {
+				'sans': cur_sans
+				'mono': cur_mono
+				'size': cur_size.str()
+			})
+		}
+		'set' {
+			if opts.sans.len == 0 && opts.mono.len == 0 && opts.size == 0 {
+				return fail_result('appearance fonts set', 'at least one of --sans, --mono, or --size is required.\nExample: horneroctl appearance fonts set --sans "IBM Plex Sans" --mono "IBM Plex Mono" --size 11 --dry-run')
+			}
+			if has_control_chars(opts.sans, false) || has_control_chars(opts.mono, false) {
+				return fail_result('appearance fonts set', 'font name must not contain control characters')
+			}
+			if opts.size != 0 && (opts.size < 6 || opts.size > 72) {
+				return fail_result('appearance fonts set', 'font size must be between 6 and 72 pt (got ${opts.size})')
+			}
+			if !opts.yes && !opts.dry_run {
+				return fail_result('appearance fonts set', 'refusing to change fonts without --yes (preview with --dry-run).\nExample: horneroctl appearance fonts set --sans "${if opts.sans.len > 0 {
+					opts.sans
+				} else {
+					cur_sans
+				}}" --size ${if opts.size > 0 { opts.size } else { cur_size }} --dry-run')
+			}
+			eff_sans := if opts.sans.len > 0 { opts.sans.trim_space() } else { cur_sans }
+			eff_mono := if opts.mono.len > 0 { opts.mono.trim_space() } else { cur_mono }
+			eff_size := if opts.size > 0 { opts.size } else { cur_size }
+			sans_spec := '${eff_sans} ${eff_size}'
+			mono_spec := '${eff_mono} ${eff_size}'
+			mut lines := []string{}
+			gs := resolve_gsettings_bin()
+			gsettings_maybe(gs, ['set', 'org.gnome.desktop.interface', 'font-name', sans_spec],
+				opts.dry_run, mut lines)
+			gsettings_maybe(gs, ['set', 'org.gnome.desktop.interface', 'monospace-font-name',
+				mono_spec], opts.dry_run, mut lines)
+			lines << 'write gtk-font-name=${sans_spec} to ${resolve_gtk3_file()} and ${resolve_gtk4_file()}'
+			qt_reps := qt_sync_fonts(eff_sans, eff_mono, eff_size, opts.dry_run)
+			for r in qt_reps {
+				lines << '${r.toolkit}: ${r.status} - ${r.detail}'
+			}
+			if opts.dry_run {
+				return ok_result('appearance fonts set', 'would run:\n' + lines.join('\n'),
+					{
+						'dry_run': 'true'
+						'sans':    eff_sans
+						'mono':    eff_mono
+						'size':    eff_size.str()
+					})
+			}
+			gtk_ini_set(resolve_gtk3_file(), 'gtk-font-name', sans_spec) or {
+				return fail_result('appearance fonts set', 'cannot write gtk3 settings: ${err.msg()}')
+			}
+			gtk_ini_set(resolve_gtk4_file(), 'gtk-font-name', sans_spec) or {
+				return fail_result('appearance fonts set', 'cannot write gtk4 settings: ${err.msg()}')
+			}
+			for r in qt_reps {
+				if r.status == 'error' {
+					return fail_result('appearance fonts set', '${r.toolkit}: ${r.detail}')
+				}
+			}
+			return ok_result('appearance fonts set', 'fonts set: sans="${eff_sans}", mono="${eff_mono}", size=${eff_size}pt',
+				{
+					'sans': eff_sans
+					'mono': eff_mono
+					'size': eff_size.str()
+				})
+		}
+		else {
+			return fail_result('appearance fonts', 'unknown action: ${opts.action}.\nRun: horneroctl appearance fonts --help')
+		}
+	}
 }

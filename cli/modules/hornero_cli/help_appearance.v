@@ -3,7 +3,7 @@ module hornero_cli
 fn appearance_command_help(name string) ?string {
 	match name {
 		'appearance' {
-			return 'Usage: horneroctl appearance <status|sync|doctor|set-*|theme|personality|chromatic|scheme|colors|night-mode|gtk|hyprlock|hyprland> [options]
+			return 'Usage: horneroctl appearance <status|sync|doctor|set-*|theme|personality|fonts|chromatic|scheme|colors|night-mode|gtk|hyprlock|hyprland> [options]
 
   status              Show the selected theme, mode, wallpaper and GTK (read-only)
   sync [--dry-run]    Migrate retired theme selections once, then rewrite
@@ -24,7 +24,8 @@ fn appearance_command_help(name string) ?string {
                       toolkit: qt6ct|qt5ct|kde. Policy: follow (default), force (take
                       over a custom palette), off (never touch) (needs --yes)
   theme ...           Hornero Signal theme packs (list, show, get, apply, set)
-  personality ...     Visual personality layer in shell.json (get, set)
+  personality ...     Visual personality layer & full-stack propagation (get, set)
+  fonts ...           Unified UI/monospace font sync across GTK, gsettings, Qt (status, set)
   chromatic ...       Hornero Chromatic: palettes generated from a wallpaper,
                       image or seed colours (status, preview, apply, follow,
                       rollback, off, save, ...)
@@ -108,20 +109,49 @@ Examples:
 '
 		}
 		'appearance personality' {
-			return 'Usage: horneroctl appearance personality <get|set> [<id>] [--dry-run] [--yes] [--json]
+			return 'Usage: horneroctl appearance personality <get|set> [<id>] [--shell-only] [--dry-run] [--yes] [--json]
 
-Manage the orthogonal visual personality layer in shell.json
-(`appearance.personality`). Supported IDs: cozy, signal, kawaii, quiet,
-neo, arcade.
+Manage the visual personality layer in shell.json (`appearance.personality`)
+and propagate full-stack atmosphere, Hyprland geometry/blur/shadow/animations,
+GTK3/GTK4 personality CSS, Hyprlock rounding, and Kitty padding.
+Supported IDs: cozy, signal, kawaii, quiet, neo, arcade.
 
   get                 Read the active personality (read-only)
-  set <id>            Write appearance.personality atomically (needs --yes)
+  set <id>            Write shell.json and propagate full-stack (needs --yes)
+
+Options:
+  --shell-only        Only update appearance.personality in shell.json
+  --dry-run           Preview without changing anything
+  --yes               Confirm mutation
 
 Examples:
   horneroctl appearance personality get
   horneroctl appearance personality get --json
   horneroctl appearance personality set signal --dry-run
   horneroctl appearance personality set kawaii --yes
+  horneroctl appearance personality set cozy --shell-only --yes
+'
+		}
+		'appearance fonts' {
+			return 'Usage: horneroctl appearance fonts <status|set> [--sans <name>] [--mono <name>] [--size <pt>] [--dry-run] [--yes] [--json]
+
+Synchronize UI sans-serif and monospace fonts across gsettings,
+GTK3/GTK4 settings.ini, and qt6ct/qt5ct [Fonts].
+
+  status              Show the active sans, mono, and point size (read-only)
+  set                 Update fonts across GTK, gsettings, and Qt (needs --yes)
+
+Options:
+  --sans <name>       UI sans-serif font family (e.g. "IBM Plex Sans")
+  --mono <name>       Monospace font family (e.g. "IBM Plex Mono")
+  --size <pt>         Font size in points (6-72)
+  --dry-run           Preview without changing anything
+  --yes               Confirm mutation
+
+Examples:
+  horneroctl appearance fonts status
+  horneroctl appearance fonts set --sans "IBM Plex Sans" --mono "IBM Plex Mono" --size 11 --dry-run
+  horneroctl appearance fonts set --sans "Inter" --size 10 --yes
 '
 		}
 		'appearance scheme' {

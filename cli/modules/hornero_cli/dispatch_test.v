@@ -490,8 +490,20 @@ fn test_dispatch_appearance_personality() {
 	os.rmdir_all(tmp) or {}
 	os.mkdir_all('${tmp}/config/hornero') or { assert false }
 	os.setenv('XDG_CONFIG_HOME', '${tmp}/config', true)
+	os.setenv('XDG_DATA_HOME', '${tmp}/data', true)
+	os.setenv('XDG_STATE_HOME', '${tmp}/state', true)
+	os.setenv('XDG_CACHE_HOME', '${tmp}/cache', true)
+	os.setenv('HORNERO_HYPRCTL_BIN', '/nonexistent-hyprctl-dispatch-test', true)
+	os.setenv('HORNERO_PKILL_BIN', '/nonexistent-pkill-dispatch-test', true)
+	os.setenv('HORNERO_GSETTINGS_BIN', '/nonexistent-gsettings-dispatch-test', true)
+	os.setenv('HORNERO_GTK3_FILE', '${tmp}/config/gtk-3.0/settings.ini', true)
+	os.setenv('HORNERO_GTK4_FILE', '${tmp}/config/gtk-4.0/settings.ini', true)
 	defer {
-		os.unsetenv('XDG_CONFIG_HOME')
+		for k in ['XDG_CONFIG_HOME', 'XDG_DATA_HOME', 'XDG_STATE_HOME', 'XDG_CACHE_HOME',
+			'HORNERO_HYPRCTL_BIN', 'HORNERO_PKILL_BIN', 'HORNERO_GSETTINGS_BIN', 'HORNERO_GTK3_FILE',
+			'HORNERO_GTK4_FILE'] {
+			os.unsetenv(k)
+		}
 		os.rmdir_all(tmp) or {}
 	}
 	assert dispatch(['horneroctl', 'appearance', 'personality', '--help']) == 0
@@ -504,7 +516,19 @@ fn test_dispatch_appearance_personality() {
 	assert dispatch(['horneroctl', 'appearance', 'personality', 'set', 'signal']) == 1
 	assert dispatch(['horneroctl', 'appearance', 'personality', 'set', 'signal', '--dry-run']) == 0
 	assert dispatch(['horneroctl', '--json', 'appearance', 'personality', 'set', 'signal', '--yes']) == 0
+	assert dispatch(['horneroctl', '--json', 'appearance', 'personality', 'set', 'cozy', '--shell-only',
+		'--yes']) == 0
 	assert dispatch(['horneroctl', 'appearance', 'personality', 'set', 'invalid', '--yes']) == 1
+
+	assert dispatch(['horneroctl', 'appearance', 'fonts', '--help']) == 0
+	assert command_help('appearance fonts').contains('Examples:')
+	assert dispatch(['horneroctl', '--json', 'appearance', 'fonts', 'status']) == 0
+	assert dispatch(['horneroctl', 'appearance', 'fonts', 'set']) == 2
+	assert dispatch(['horneroctl', 'appearance', 'fonts', 'set', '--size', '11']) == 1
+	assert dispatch(['horneroctl', 'appearance', 'fonts', 'set', '--sans', 'IBM Plex Sans', '--mono',
+		'IBM Plex Mono', '--size', '11', '--dry-run']) == 0
+	assert dispatch(['horneroctl', '--json', 'appearance', 'fonts', 'set', '--sans', 'Inter', '--size',
+		'10', '--yes']) == 0
 }
 
 // Control Center store contract (docs/PLUGIN_LIFECYCLE_JSON.md): a refused

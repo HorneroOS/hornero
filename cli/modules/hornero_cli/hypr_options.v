@@ -355,24 +355,63 @@ pub fn parse_hypr_cursor(args []string) !HyprCursorOptions {
 
 // HyprWindowsOptions covers `hypr windows <status|set|restore>`.
 // `status` is read-only; `set` mutates (needs --yes, --dry-run
-// previews) and takes any subset of the four geometry flags — omitted
-// flags keep -1 here and the dispatcher fills them from live state.
+// previews) and takes any subset of the geometry/decoration flags — omitted
+// flags keep -1 / -1.0 here and the dispatcher fills them from live state.
 pub struct HyprWindowsOptions {
 pub:
-	leaf         string // status | set | restore | rules
-	gaps_in      int = -1
-	gaps_out     int = -1
-	border       int = -1
-	rounding     int = -1
-	follow_mouse int = -1
-	dry_run      bool
-	yes          bool
-	ephemeral    bool
-	rules_action string // list | add | remove
-	rule_match   string
-	rule_pattern string
-	rule_effect  string
-	rule_name    string
+	leaf             string // status | set | restore | rules
+	gaps_in          int = -1
+	gaps_out         int = -1
+	border           int = -1
+	rounding         int = -1
+	rounding_power   f64 = -1.0
+	follow_mouse     int = -1
+	blur             int = -1 // -1 unset, 0 off/false, 1 on/true
+	blur_size        int = -1
+	blur_passes      int = -1
+	shadow           int = -1 // -1 unset, 0 off/false, 1 on/true
+	shadow_range     int = -1
+	active_opacity   f64 = -1.0
+	inactive_opacity f64 = -1.0
+	dry_run          bool
+	yes              bool
+	ephemeral        bool
+	rules_action     string // list | add | remove
+	rule_match       string
+	rule_pattern     string
+	rule_effect      string
+	rule_name        string
+}
+
+fn parse_hypr_bool_flag(flag string, v string) !int {
+	match v.to_lower() {
+		'on', 'true', '1' { return 1 }
+		'off', 'false', '0' { return 0 }
+		else {
+			return error('${flag} needs on|off|true|false, got: ${v}.\nExample: horneroctl hypr windows set ${flag} on --dry-run')
+		}
+	}
+}
+
+fn parse_hypr_float_flag(flag string, v string) !f64 {
+	if v.len == 0 || v.starts_with('-') {
+		return error('${flag} needs a positive number, got: ${v}.\nExample: horneroctl hypr windows set ${flag} 0.95 --dry-run')
+	}
+	mut digits := 0
+	mut dots := 0
+	for b in v.bytes() {
+		if b >= `0` && b <= `9` {
+			digits++
+		} else if b == `.` {
+			dots++
+		} else {
+			return error('${flag} needs a number, got: ${v}.\nExample: horneroctl hypr windows set ${flag} 0.95 --dry-run')
+		}
+	}
+	if digits == 0 || dots > 1 {
+		return error('${flag} needs a number, got: ${v}.\nExample: horneroctl hypr windows set ${flag} 0.95 --dry-run')
+	}
+	return v.f64()
 }
 
 pub fn parse_hypr_windows(args []string) !HyprWindowsOptions {
@@ -390,7 +429,15 @@ pub fn parse_hypr_windows(args []string) !HyprWindowsOptions {
 	mut gaps_out := -1
 	mut border := -1
 	mut rounding := -1
+	mut rounding_power := f64(-1.0)
 	mut follow_mouse := -1
+	mut blur := -1
+	mut blur_size := -1
+	mut blur_passes := -1
+	mut shadow := -1
+	mut shadow_range := -1
+	mut active_opacity := f64(-1.0)
+	mut inactive_opacity := f64(-1.0)
 	mut dry_run := false
 	mut yes := false
 	mut ephemeral := false
@@ -410,7 +457,8 @@ pub fn parse_hypr_windows(args []string) !HyprWindowsOptions {
 			ephemeral = true
 			continue
 		}
-		if a in ['--gaps-in', '--gaps-out', '--border-size', '--rounding', '--follow-mouse'] {
+		if a in ['--gaps-in', '--gaps-out', '--border-size', '--rounding', '--follow-mouse',
+			'--blur-size', '--blur-passes', '--shadow-range'] {
 			if i >= args.len {
 				return error('${a} needs a value.\nExample: horneroctl hypr windows set ${a} 5 --dry-run')
 			}
@@ -424,7 +472,38 @@ pub fn parse_hypr_windows(args []string) !HyprWindowsOptions {
 				'--gaps-out' { gaps_out = v.int() }
 				'--border-size' { border = v.int() }
 				'--follow-mouse' { follow_mouse = v.int() }
+				'--blur-size' { blur_size = v.int() }
+				'--blur-passes' { blur_passes = v.int() }
+				'--shadow-range' { shadow_range = v.int() }
 				else { rounding = v.int() }
+			}
+			continue
+		}
+		if a in ['--blur', '--shadow'] {
+			if i >= args.len {
+				return error('${a} needs on|off|true|false.\nExample: horneroctl hypr windows set ${a} on --dry-run')
+			}
+			v := args[i]
+			i++
+			bv := parse_hypr_bool_flag(a, v)!
+			if a == '--blur' {
+				blur = bv
+			} else {
+				shadow = bv
+			}
+			continue
+		}
+		if a in ['--active-opacity', '--inactive-opacity', '--rounding-power'] {
+			if i >= args.len {
+				return error('${a} needs a value.\nExample: horneroctl hypr windows set ${a} 0.95 --dry-run')
+			}
+			v := args[i]
+			i++
+			fv := parse_hypr_float_flag(a, v)!
+			match a {
+				'--active-opacity' { active_opacity = fv }
+				'--inactive-opacity' { inactive_opacity = fv }
+				else { rounding_power = fv }
 			}
 			continue
 		}
@@ -433,28 +512,37 @@ pub fn parse_hypr_windows(args []string) !HyprWindowsOptions {
 		}
 		return error('unexpected argument: ${a}.\nRun: horneroctl hypr windows --help')
 	}
-	if leaf == 'status' && (dry_run || yes || ephemeral || gaps_in >= 0 || gaps_out >= 0
-		|| border >= 0 || rounding >= 0 || follow_mouse >= 0) {
+	any_setting := gaps_in >= 0 || gaps_out >= 0 || border >= 0 || rounding >= 0
+		|| rounding_power >= 0.0 || follow_mouse >= 0 || blur >= 0 || blur_size >= 0
+		|| blur_passes >= 0 || shadow >= 0 || shadow_range >= 0 || active_opacity >= 0.0
+		|| inactive_opacity >= 0.0
+	if leaf == 'status' && (dry_run || yes || ephemeral || any_setting) {
 		return error('hypr windows status takes no flags.\nExample: horneroctl hypr windows status')
 	}
-	if leaf == 'restore' && (gaps_in >= 0 || gaps_out >= 0 || border >= 0 || rounding >= 0
-		|| follow_mouse >= 0) {
+	if leaf == 'restore' && any_setting {
 		return error('hypr windows restore takes no geometry flags.\nExample: horneroctl hypr windows restore --yes')
 	}
-	if leaf == 'set' && gaps_in < 0 && gaps_out < 0 && border < 0 && rounding < 0
-		&& follow_mouse < 0 {
+	if leaf == 'set' && !any_setting {
 		return error('hypr windows set needs at least one geometry flag.\nExample: horneroctl hypr windows set --gaps-in 5 --dry-run')
 	}
 	return HyprWindowsOptions{
-		leaf:         leaf
-		gaps_in:      gaps_in
-		gaps_out:     gaps_out
-		border:       border
-		rounding:     rounding
-		follow_mouse: follow_mouse
-		dry_run:      dry_run
-		yes:          yes
-		ephemeral:    ephemeral
+		leaf:             leaf
+		gaps_in:          gaps_in
+		gaps_out:         gaps_out
+		border:           border
+		rounding:         rounding
+		rounding_power:   rounding_power
+		follow_mouse:     follow_mouse
+		blur:             blur
+		blur_size:        blur_size
+		blur_passes:      blur_passes
+		shadow:           shadow
+		shadow_range:     shadow_range
+		active_opacity:   active_opacity
+		inactive_opacity: inactive_opacity
+		dry_run:          dry_run
+		yes:              yes
+		ephemeral:        ephemeral
 	}
 }
 

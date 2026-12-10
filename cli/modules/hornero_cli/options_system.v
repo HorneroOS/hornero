@@ -666,13 +666,14 @@ pub fn parse_compositor_keybinds_cmd(args []string) !CompositorKeybindsCmdOption
 	}
 }
 
-// PersonalityCmdOptions covers `appearance personality <get|set> [<id>] [--yes] [--dry-run]`.
+// PersonalityCmdOptions covers `appearance personality <get|set> [<id>] [--shell-only] [--yes] [--dry-run]`.
 pub struct PersonalityCmdOptions {
 pub:
-	leaf    string // get | set
-	id      string
-	dry_run bool
-	yes     bool
+	leaf       string // get | set
+	id         string
+	shell_only bool
+	dry_run    bool
+	yes        bool
 }
 
 pub fn parse_appearance_personality(args []string) !PersonalityCmdOptions {
@@ -684,9 +685,14 @@ pub fn parse_appearance_personality(args []string) !PersonalityCmdOptions {
 		return error('unknown personality subcommand: ${leaf}.\nRun: horneroctl appearance personality --help')
 	}
 	mut id := ''
+	mut shell_only := false
 	mut dry_run := false
 	mut yes := false
 	for a in args[1..] {
+		if a == '--shell-only' {
+			shell_only = true
+			continue
+		}
 		if a == '--dry-run' {
 			dry_run = true
 			continue
@@ -703,15 +709,95 @@ pub fn parse_appearance_personality(args []string) !PersonalityCmdOptions {
 		}
 		id = a
 	}
-	if leaf == 'get' && (id.len > 0 || yes) {
+	if leaf == 'get' && (id.len > 0 || yes || shell_only) {
 		return error('personality get takes no arguments.\nExample: horneroctl appearance personality get')
 	}
 	if leaf == 'set' && id.len == 0 {
 		return error('missing personality id (cozy|signal|kawaii|quiet|neo|arcade).\nExample: horneroctl appearance personality set cozy --dry-run')
 	}
 	return PersonalityCmdOptions{
+		leaf:       leaf
+		id:         id
+		shell_only: shell_only
+		dry_run:    dry_run
+		yes:        yes
+	}
+}
+
+// FontsCmdOptions covers `appearance fonts <status|get|set> [--sans <name>] [--mono <name>] [--size <pt>] [--dry-run] [--yes]`.
+pub struct FontsCmdOptions {
+pub:
+	leaf    string // status | get | set
+	sans    string
+	mono    string
+	size    int
+	dry_run bool
+	yes     bool
+}
+
+pub fn parse_appearance_fonts(args []string) !FontsCmdOptions {
+	if args.len == 0 {
+		return error('missing subcommand.\nExample: horneroctl appearance fonts status')
+	}
+	leaf := args[0]
+	if leaf !in ['status', 'get', 'set'] {
+		return error('unknown fonts subcommand: ${leaf}.\nRun: horneroctl appearance fonts --help')
+	}
+	mut sans := ''
+	mut mono := ''
+	mut size := 0
+	mut dry_run := false
+	mut yes := false
+	mut i := 1
+	for i < args.len {
+		a := args[i]
+		if a == '--dry-run' {
+			dry_run = true
+			i++
+			continue
+		}
+		if a == '--yes' {
+			yes = true
+			i++
+			continue
+		}
+		if a == '--sans' || a.starts_with('--sans=') {
+			v, ni := welcome_take_flag_val(args, i, '--sans', 'horneroctl appearance fonts set --sans "IBM Plex Sans" --yes')!
+			sans = v
+			i = ni
+			continue
+		}
+		if a == '--mono' || a.starts_with('--mono=') {
+			v, ni := welcome_take_flag_val(args, i, '--mono', 'horneroctl appearance fonts set --mono "IBM Plex Mono" --yes')!
+			mono = v
+			i = ni
+			continue
+		}
+		if a == '--size' || a.starts_with('--size=') {
+			v, ni := welcome_take_flag_val(args, i, '--size', 'horneroctl appearance fonts set --size 11 --yes')!
+			if v.starts_with('-') || v.int().str() != v || v.int() <= 0 {
+				return error('--size needs a positive integer, got: ${v}.\nExample: horneroctl appearance fonts set --size 11 --dry-run')
+			}
+			size = v.int()
+			i = ni
+			continue
+		}
+		if a.starts_with('-') {
+			return error('unknown flag: ${a}.\nExample: horneroctl appearance fonts set --sans "IBM Plex Sans" --dry-run')
+		}
+		return error('unexpected argument: ${a}.\nRun: horneroctl appearance fonts --help')
+	}
+	if leaf in ['status', 'get'] && (sans.len > 0 || mono.len > 0 || size > 0 || yes || dry_run) {
+		return error('appearance fonts ${leaf} takes no flags.\nExample: horneroctl appearance fonts status')
+	}
+	if leaf == 'set' && sans.len == 0 && mono.len == 0 && size == 0 {
+		return error('appearance fonts set needs at least one of --sans, --mono, or --size.\nExample: horneroctl appearance fonts set --sans "IBM Plex Sans" --size 11 --dry-run')
+	}
+	return FontsCmdOptions{
 		leaf:    leaf
-		id:      id
+		sans:    sans
+		mono:    mono
+		size:    size
 		dry_run: dry_run
 		yes:     yes
 	}

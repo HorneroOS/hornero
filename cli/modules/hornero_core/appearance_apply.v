@@ -104,22 +104,57 @@ fn default_gtk_apply(theme string, icon string, policy string, dry_run bool) Com
 	return apply_gtk_theme_native(theme, icon, policy, dry_run)
 }
 
+// render_curated_templates renders every applicable template manifest
+// (from /usr/share/hornero/chromatic/templates and user templates.d) using
+// the curated theme's resolved Signal palette. Replaces the Chromatic marker
+// with a Signal marker so chromatic_release_outputs() never removes curated
+// outputs.
+pub fn render_curated_templates(t SignalTheme) []string {
+	mut written := []string{}
+	listing := list_template_manifests()
+	for m in listing.manifests {
+		if m.when !in ['chromatic', 'always'] || !template_applicable(m) {
+			continue
+		}
+		res := resolve_template(m) or { continue }
+		mut rendered := render_template(res.text, t, '${m.name}/${m.template}') or { continue }
+		if t.id != chromatic_theme_id {
+			rendered = rendered.replace(chromatic_marker, 'Hornero Signal — GENERATED')
+		}
+		write_file_atomic(res.output, rendered) or { continue }
+		written << res.output
+	}
+	return written
+}
+
 // default_pack_extras runs the best-effort per-pack integrations.
 fn default_pack_extras(id string, gtk_theme string, name string) {
-	chromatic_release_outputs()
-	sync_kitty_include(id)
 	sync_gtk_recolor(gtk_theme)
+	if theme := read_signal_scheme() {
+		_ = render_curated_templates(theme)
+		_ = write_kitty_hornero_colors(theme, resolve_active_personality_profile()) or { '' }
+	}
+	ensure_gtk_personality_imports()
+	sync_kitty_include(id)
 	sync_qt6ct_palette(id)
 	snappy_pack_best_effort(id)
 	notify_best_effort('Hornero', '${name} theme applied')
 }
 
 // default_reload asks Hyprland and running terminals to re-read colours.
+// After `hyprctl reload`, re-applies persisted window geometry and animation
+// profile so older user hyprland.lua entrypoints without appearance-runtime.lua
+// never clobber personality or user window settings.
 fn default_reload() {
 	if compositor_allows_hyprctl_live() {
 		hc := resolve_hyprctl_bin()
 		if hc.len > 0 {
 			strict_exec(hc, ['reload'], false)
+			if hypr_lua_config_enabled()
+				&& (os.is_file(resolve_hypr_windows_state_file())
+					|| os.is_file(appearance_hyprland_lua_path())) {
+				apply_windows_and_animations_live(windows_persisted(), animation_current_profile())
+			}
 		}
 	}
 	pk := resolve_pkill_bin()
@@ -392,19 +427,41 @@ pub fn sync_kitty_include(theme_id string) {
 }
 
 // sync_gtk_recolor copies the GTK theme's libadwaita recolor.css into
-// place (silent no-op when the theme ships none).
+// place, checking user theme dirs ($XDG_DATA_HOME/themes, ~/.themes) first
+// and falling back to system theme dirs (/usr/local/share/themes, /usr/share/themes).
+// Silent no-op when the theme ships none.
 pub fn sync_gtk_recolor(gtk_theme string) {
 	if gtk_theme.len == 0 || gtk_theme.contains('/') {
 		return
 	}
 	data := xdg_or_home('XDG_DATA_HOME', '.local/share')
-	src := os.join_path(data, 'themes', gtk_theme, 'gtk-4.0', 'recolor.css')
-	if !os.is_file(src) {
+	mut roots := [
+		os.join_path(data, 'themes'),
+		os.join_path(os.home_dir(), '.themes'),
+		'/usr/local/share/themes',
+		'/usr/share/themes',
+	]
+	for d in system_data_dirs() {
+		cand := os.join_path(d, 'themes')
+		if cand !in roots {
+			roots << cand
+		}
+	}
+	mut src := ''
+	for root in roots {
+		cand := os.join_path(root, gtk_theme, 'gtk-4.0', 'recolor.css')
+		if os.is_file(cand) {
+			src = cand
+			break
+		}
+	}
+	if src.len == 0 {
 		return
 	}
+	raw := os.read_file(src) or { return }
 	dest := os.join_path(gtk_config_home(), 'gtk-4.0', 'gtk.css')
-	os.mkdir_all(os.dir(dest)) or { return }
-	os.cp(src, dest) or {}
+	write_file_atomic(dest, raw) or {}
+	ensure_gtk_personality_imports()
 }
 
 // snappy_pack_best_effort hands the pack id to the sibling
