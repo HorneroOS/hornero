@@ -5,6 +5,7 @@
 #   --binary cli/out/horneroctl --shell-dir <shell> --config-dir <config>
 # The gate fails on unhandled chains and on drift vs this file.
 
+appearance fonts set
 appearance gtk apply
 appearance gtk color-scheme
 appearance gtk current
@@ -26,6 +27,7 @@ appearance night-mode schedule solar
 appearance night-mode set
 appearance night-mode status
 appearance night-mode toggle
+appearance personality set
 appearance theme apply
 appearance theme list
 apps launch
@@ -117,6 +119,8 @@ hypr windows rules remove
 hypr windows set
 hypr windows status
 lock now
+nest apply
+nest list
 package upgrade
 plugin list
 power
