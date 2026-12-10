@@ -12,6 +12,8 @@ fn hypr_dispatch_setup() {
 	os.write_file('/tmp/hx-hypr-test/config/hypr/hyprland.conf.d/animations-cozy.conf',
 		'bezier = cozy, 0.34, 1.3, 0.64, 1\nanimation = windows, 1, 5, cozy\n') or { assert false }
 	os.mkdir_all('/tmp/hx-hypr-test/state') or { assert false }
+	os.rm('/tmp/hx-hypr-test/state/hornero/hypr/animations/current') or {}
+	os.rm('/tmp/hx-hypr-test/config/hypr/hyprland.lua') or {}
 	os.setenv('XDG_CONFIG_HOME', '/tmp/hx-hypr-test/config', true)
 	os.setenv('XDG_STATE_HOME', '/tmp/hx-hypr-test/state', true)
 	os.setenv('HORNERO_HYPRCTL_BIN', '/nonexistent-hyprctl-hornero-test', true)
@@ -175,6 +177,11 @@ fn test_dispatch_hypr_windows() {
 	assert dispatch(['horneroctl', 'hypr', 'windows', 'set', '--gaps-in', 'abc', '--dry-run']) == 2
 	assert dispatch(['horneroctl', 'hypr', 'windows', 'status', '--yes']) == 2
 	assert dispatch(['horneroctl', 'hypr', 'windows', 'restore', '--gaps-in', '3', '--yes']) == 2
+	assert dispatch(['horneroctl', '--quiet', 'hypr', 'windows', 'set', '--blur', 'on', '--blur-size',
+		'6', '--blur-passes', '2', '--shadow', 'true', '--shadow-range', '14', '--active-opacity',
+		'0.98', '--inactive-opacity', '0.94', '--rounding-power', '2.2', '--dry-run']) == 0
+	assert dispatch(['horneroctl', 'hypr', 'windows', 'set', '--blur', 'maybe', '--dry-run']) == 2
+	assert dispatch(['horneroctl', 'hypr', 'windows', 'set', '--active-opacity', 'abc', '--dry-run']) == 2
 	hypr_dispatch_teardown()
 }
 

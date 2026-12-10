@@ -15,15 +15,17 @@ fn wrules_test_setup() {
 	os.rm(hx_wrules_root + '/calls') or {}
 	os.rm(hx_wrules_root + '/rules-user.conf') or {}
 	os.rm(hx_wrules_root + '/windows-state') or {}
+	os.rm(hx_wrules_root + '/config/hypr/hyprland.lua') or {}
 	os.setenv('HORNERO_HYPRCTL_BIN', hx_wrules_root + '/bin/hyprctl', true)
 	os.setenv('XDG_CONFIG_HOME', hx_wrules_root + '/config', true)
+	os.setenv('XDG_CACHE_HOME', hx_wrules_root + '/cache', true)
 	os.setenv('HORNERO_WINDOW_RULES_USER_FILE', hx_wrules_root + '/rules-user.conf', true)
 	os.setenv('HORNERO_HYPR_WINDOWS_STATE_FILE', hx_wrules_root + '/windows-state', true)
 }
 
 fn wrules_test_teardown() {
-	for k in ['HORNERO_HYPRCTL_BIN', 'XDG_CONFIG_HOME', 'HORNERO_WINDOW_RULES_USER_FILE',
-		'HORNERO_HYPR_WINDOWS_STATE_FILE'] {
+	for k in ['HORNERO_HYPRCTL_BIN', 'XDG_CONFIG_HOME', 'XDG_CACHE_HOME',
+		'HORNERO_WINDOW_RULES_USER_FILE', 'HORNERO_HYPR_WINDOWS_STATE_FILE'] {
 		os.unsetenv(k)
 	}
 	os.rmdir_all(hx_wrules_root) or {}
@@ -143,7 +145,8 @@ fn test_windows_apply_uses_lua_eval_when_hyprland_lua_present() {
 	})
 	assert rep.ok, rep.message
 	calls := os.read_file(hx_wrules_root + '/calls') or { '' }
-	assert calls.contains('eval hl.config({general={gaps_in=8, gaps_out=22, border_size=3}, decoration={rounding=12}, input={follow_mouse=1}})')
+	assert calls.contains('eval hl.config({general={gaps_in=8, gaps_out=22, border_size=3}, decoration={rounding=12,')
+	assert calls.contains('input={follow_mouse=1}})')
 	assert !calls.contains('keyword ')
 	wrules_test_teardown()
 }

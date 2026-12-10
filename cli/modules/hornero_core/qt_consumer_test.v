@@ -349,3 +349,84 @@ fn test_qt_base_conf_includes_signal_fonts_defaults() {
 		assert qt_ini_value(kept, 'Fonts', 'fixed') == '"JetBrains Mono,11"'
 	})
 }
+
+fn test_qt_icon_theme_syncs_light_and_dark_themes() {
+	with_qt_env('icons', fn (tmp string) {
+		qt_install_plugin(tmp, 'qt6ct')
+		qt_install_plugin(tmp, 'qt5ct')
+		qt_live('hornero-signal-night')
+		qt_sync_all(false)
+		assert qt_ini_value(os.read_file(qt_conf_file('qt6ct')) or { '' }, 'Appearance',
+			'icon_theme') == 'Papirus-Dark'
+		assert qt_ini_value(os.read_file(qt_conf_file('qt5ct')) or { '' }, 'Appearance',
+			'icon_theme') == 'Papirus-Dark'
+
+		// Switch to light theme -> icon_theme becomes Papirus.
+		qt_live('hornero-signal-day')
+		qt_sync_all(false)
+		assert qt_ini_value(os.read_file(qt_conf_file('qt6ct')) or { '' }, 'Appearance',
+			'icon_theme') == 'Papirus'
+		assert qt_ini_value(os.read_file(qt_conf_file('qt5ct')) or { '' }, 'Appearance',
+			'icon_theme') == 'Papirus'
+	})
+}
+
+fn test_appearance_fonts_set_syncs_gtk_qt_and_gsettings() {
+	with_qt_env('fonts-cmd', fn (tmp string) {
+		qt_install_plugin(tmp, 'qt6ct')
+		os.setenv('HORNERO_GTK3_FILE', os.join_path(tmp, 'config', 'gtk-3.0', 'settings.ini'), true)
+		os.setenv('HORNERO_GTK4_FILE', os.join_path(tmp, 'config', 'gtk-4.0', 'settings.ini'), true)
+		gs_log := os.join_path(tmp, 'gsettings.log')
+		bin_dir := os.join_path(tmp, 'bin')
+		os.mkdir_all(bin_dir) or { panic(err) }
+		gs_bin := os.join_path(bin_dir, 'gsettings')
+		os.write_file(gs_bin, '#!/bin/sh\nprintf "%s\\n" "\$*" >> "${gs_log}"\n') or { panic(err) }
+		os.chmod(gs_bin, 0o755) or { panic(err) }
+		os.setenv('HORNERO_GSETTINGS_BIN', gs_bin, true)
+		defer {
+			for k in ['HORNERO_GTK3_FILE', 'HORNERO_GTK4_FILE', 'HORNERO_GSETTINGS_BIN'] {
+				os.unsetenv(k)
+			}
+		}
+
+		no_yes := appearance_fonts_report(AppearanceFontsOptions{
+			action: 'set'
+			sans:   'Inter'
+			size:   10
+		})
+		assert !no_yes.ok && no_yes.message.contains('--yes')
+
+		dry := appearance_fonts_report(AppearanceFontsOptions{
+			action:  'set'
+			sans:    'Inter'
+			mono:    'JetBrains Mono'
+			size:    10
+			dry_run: true
+		})
+		assert dry.ok && dry.data['dry_run'] == 'true'
+		assert !os.is_file(resolve_gtk3_file())
+
+		rep := appearance_fonts_report(AppearanceFontsOptions{
+			action: 'set'
+			sans:   'Inter'
+			mono:   'JetBrains Mono'
+			size:   10
+			yes:    true
+		})
+		assert rep.ok, rep.message
+		assert gtk_ini_get(resolve_gtk3_file(), 'gtk-font-name') == 'Inter 10'
+		assert gtk_ini_get(resolve_gtk4_file(), 'gtk-font-name') == 'Inter 10'
+		q6 := os.read_file(qt_conf_file('qt6ct')) or { '' }
+		assert qt_ini_value(q6, 'Fonts', 'general').starts_with('"Inter,10,')
+		assert qt_ini_value(q6, 'Fonts', 'fixed').starts_with('"JetBrains Mono,10,')
+		gs_calls := os.read_file(gs_log) or { '' }
+		assert gs_calls.contains('set org.gnome.desktop.interface font-name Inter 10')
+		assert gs_calls.contains('set org.gnome.desktop.interface monospace-font-name JetBrains Mono 10')
+
+		st := appearance_fonts_report(AppearanceFontsOptions{
+			action: 'status'
+		})
+		assert st.ok && st.data['sans'] == 'Inter' && st.data['mono'] == 'JetBrains Mono'
+			&& st.data['size'] == '10'
+	})
+}

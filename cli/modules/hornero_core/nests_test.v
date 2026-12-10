@@ -37,10 +37,14 @@ fn with_nest_xdg(tmp string, body fn (string)) {
 	os.setenv('HORNERO_BYPASS_QUICKSHELL', '1', true)
 	os.setenv('HORNERO_SHELL_RUNNING', '0', true)
 	os.setenv('HORNERO_NESTS_DIR', os.join_path(tmp, 'config', 'hornero', 'nests'), true)
+	os.setenv('HORNERO_HYPRCTL_BIN', '/nonexistent-hyprctl-nest-test', true)
+	os.setenv('HORNERO_PKILL_BIN', '/nonexistent-pkill-nest-test', true)
+	os.setenv('HORNERO_PERSONALITIES_FILE', os.join_path(tmp, 'no-personalities.json'), true)
 	body(tmp)
 	for name in ['XDG_CONFIG_HOME', 'XDG_DATA_HOME', 'XDG_STATE_HOME', 'XDG_CACHE_HOME',
 		'HORNERO_SNAPSHOTS_DIR', 'HORNERO_PRESETS_DIR', 'HORNERO_THEMES_DIR',
-		'HORNERO_BYPASS_QUICKSHELL', 'HORNERO_SHELL_RUNNING', 'HORNERO_NESTS_DIR'] {
+		'HORNERO_BYPASS_QUICKSHELL', 'HORNERO_SHELL_RUNNING', 'HORNERO_NESTS_DIR', 'HORNERO_HYPRCTL_BIN',
+		'HORNERO_PKILL_BIN', 'HORNERO_PERSONALITIES_FILE'] {
 		os.unsetenv(name)
 	}
 	os.rmdir_all(tmp) or {}
@@ -193,6 +197,17 @@ fn test_nest_apply_snapshot_and_atomic_updates() {
 			return
 		}
 		assert (doc['customKeep'] or { json2.Any(0) }).int() == 42
+
+		// Full-stack personality propagation happened while preserving explicit workspaceFace & chromatic.variant.
+		app := jmap(doc, 'appearance')
+		assert jget(jmap(app, 'atmosphere'), 'tone') == 'cozy'
+		assert jget(jmap(app, 'anim'), 'curveStyle') == 'lively'
+		assert (app['cozyChips'] or { json2.Any(false) }).bool() == true
+		assert jget(jmap(app, 'chromatic'), 'variant') == 'vibrant'
+		assert (os.read_file(appearance_hyprland_lua_path()) or { '' }).contains('rounding = 18,')
+		assert (os.read_file(gtk4_personality_css_path()) or { '' }).contains('--window-radius: 18px;')
+		assert (os.read_file(signal_output_paths().hyprlock_conf) or { '' }).contains('\$hs_rounding = 16')
+		assert (os.read_file(kitty_hornero_colors_path()) or { '' }).contains('window_padding_width 18')
 
 		// Export captures the applied state into a valid, re-parseable Nest.
 		exp_out := os.join_path(root, 'exported-kawaii.json')

@@ -102,7 +102,7 @@ fn run_shell_preset(args []string, mode hornero_core.RenderMode) int {
 fn run_appearance(args []string, mode hornero_core.RenderMode) int {
 	if args.len > 0
 		&& args[0] in ['theme', 'scheme', 'colors', 'night-mode', 'gtk', 'hyprlock', 'hyprland',
-			'chromatic', 'personality'] {
+			'chromatic', 'personality', 'fonts'] {
 		if wants_help(args) {
 			print_human(command_help('appearance ' + args[0]))
 			return 0
@@ -115,6 +115,9 @@ fn run_appearance(args []string, mode hornero_core.RenderMode) int {
 		}
 		if args[0] == 'personality' {
 			return run_appearance_personality(args[1..], mode)
+		}
+		if args[0] == 'fonts' {
+			return run_appearance_fonts(args[1..], mode)
 		}
 		if args[0] == 'colors' {
 			return run_appearance_colors(args[1..], mode)
@@ -240,8 +243,23 @@ fn run_appearance_personality(args []string, mode hornero_core.RenderMode) int {
 			mode)
 	}
 	return render(hornero_core.appearance_personality_report(hornero_core.AppearancePersonalityOptions{
+		action:     opts.leaf
+		id:         opts.id
+		shell_only: opts.shell_only
+		dry_run:    opts.dry_run
+		yes:        opts.yes
+	}), mode)
+}
+
+fn run_appearance_fonts(args []string, mode hornero_core.RenderMode) int {
+	opts := parse_appearance_fonts(args) or {
+		return render_error(hornero_core.err_usage('appearance.fonts.usage', err.msg()), mode)
+	}
+	return render(hornero_core.appearance_fonts_report(hornero_core.AppearanceFontsOptions{
 		action:  opts.leaf
-		id:      opts.id
+		sans:    opts.sans
+		mono:    opts.mono
+		size:    opts.size
 		dry_run: opts.dry_run
 		yes:     opts.yes
 	}), mode)
@@ -775,7 +793,7 @@ fn run_hypr_windows(args []string, mode hornero_core.RenderMode) int {
 	mut settings := hornero_core.windows_restore_value()
 	if opts.leaf == 'set' {
 		// Fill omitted flags from the live/persisted geometry so a
-		// single-slider change never resets the other three values.
+		// single-slider change never resets the other values.
 		settings = hornero_core.windows_current_value()
 		if opts.gaps_in >= 0 {
 			settings.gaps_in = opts.gaps_in
@@ -789,8 +807,32 @@ fn run_hypr_windows(args []string, mode hornero_core.RenderMode) int {
 		if opts.rounding >= 0 {
 			settings.rounding = opts.rounding
 		}
+		if opts.rounding_power >= 0.0 {
+			settings.rounding_power = opts.rounding_power
+		}
 		if opts.follow_mouse >= 0 {
 			settings.follow_mouse = opts.follow_mouse
+		}
+		if opts.blur >= 0 {
+			settings.blur_enabled = opts.blur == 1
+		}
+		if opts.blur_size >= 0 {
+			settings.blur_size = opts.blur_size
+		}
+		if opts.blur_passes >= 0 {
+			settings.blur_passes = opts.blur_passes
+		}
+		if opts.shadow >= 0 {
+			settings.shadow_enabled = opts.shadow == 1
+		}
+		if opts.shadow_range >= 0 {
+			settings.shadow_range = opts.shadow_range
+		}
+		if opts.active_opacity >= 0.0 {
+			settings.active_opacity = opts.active_opacity
+		}
+		if opts.inactive_opacity >= 0.0 {
+			settings.inactive_opacity = opts.inactive_opacity
 		}
 	}
 	return render(hornero_core.windows_apply_report(hornero_core.WindowsApplyOptions{

@@ -246,7 +246,7 @@ Examples:
   list                List available profiles (read-only)
   current             Print the persisted profile (read-only)
   set <profile> [--dry-run]
-                      Apply default|cozy|cyberpunk|nature|minimal|vaporwave
+                      Apply default|cozy|kawaii|cyberpunk|nature|minimal|vaporwave
                       live via hyprctl keywords (needs --yes)
   next [--dry-run]    Cycle to the next profile (needs --yes)
   restore [--dry-run] Re-apply the persisted profile (needs --yes)
@@ -256,9 +256,10 @@ Options:
   --dry-run           Preview the hyprctl invocations without running them
   --yes               Confirm a mutating action
 
-Profiles come from hyprland.conf.d/animations[-<profile>].conf under
-\$XDG_CONFIG_HOME/hypr; the selection persists under \$XDG_STATE_HOME
-(hornero/hypr/animations/current).
+Profiles come from hyprland.lua.d/animations[-<profile>].lua (Lua sessions)
+or hyprland.conf.d/animations[-<profile>].conf under \$XDG_CONFIG_HOME/hypr
+and /etc/xdg/hypr; the selection persists under \$XDG_STATE_HOME
+(hornero/hypr/animations/current) and updates appearance-hyprland.lua.
 
 Examples:
   horneroctl hypr animations list
@@ -298,7 +299,7 @@ Examples:
 '
 		}
 		'hypr windows' {
-			return 'Usage: horneroctl hypr windows <status|set|restore|rules> [options]\n\n  status              Live gaps/border/rounding/focus, else persisted (read-only)\n  set [flags] [--dry-run]\n                      Apply any subset (needs --yes); omitted\n                      flags keep their current values\n  restore [--dry-run] Re-apply the persisted settings (needs --yes)\n  rules list          List user window rules (read-only)\n  rules add --match class|title --pattern RE --effect float|pin [--yes]\n                      Add a user window rule (user rules file;\n                      applies on Hyprland reload/restart)\n  rules remove --name NAME [--yes]\n                      Remove a user window rule\n\nOptions:\n  --gaps-in <n>       Inner gap 0-100 (default 5)\n  --gaps-out <n>      Outer gap 0-200 (default 20)\n  --border-size <n>   Border width 0-20 (default 2)\n  --rounding <n>      Corner rounding 0-60 (default 10)\n  --follow-mouse <n>  Focus follows mouse 0-2 (default 1)\n  --ephemeral         Do not persist the settings to disk\n  --dry-run           Preview without running\n  --yes               Confirm a mutating action\n\nGeometry and focus apply through hyprctl keyword and persist\nunder \$XDG_STATE_HOME (hornero/hypr/windows/current). Rules live\nin the user window-rules overlay and never edit factory rules.\nHyprland only; Niri uses its own native window configuration and is\nnever faked through this command.\n\nExamples:\n  horneroctl hypr windows status\n  horneroctl hypr windows set --gaps-in 8 --follow-mouse 2 --yes\n  horneroctl hypr windows rules add --match class --pattern kitty --effect float --yes\n  horneroctl hypr windows restore --yes\n'
+			return 'Usage: horneroctl hypr windows <status|set|restore|rules> [options]\n\n  status              Live gaps/border/rounding/blur/shadow/opacity/focus, else persisted (read-only)\n  set [flags] [--dry-run]\n                      Apply any subset (needs --yes); omitted\n                      flags keep their current values\n  restore [--dry-run] Re-apply the persisted settings (needs --yes)\n  rules list          List user window rules (read-only)\n  rules add --match class|title --pattern RE --effect float|pin [--yes]\n                      Add a user window rule (user rules file;\n                      applies on Hyprland reload/restart)\n  rules remove --name NAME [--yes]\n                      Remove a user window rule\n\nOptions:\n  --gaps-in <n>         Inner gap 0-100 (default 5)\n  --gaps-out <n>        Outer gap 0-200 (default 20)\n  --border-size <n>     Border width 0-20 (default 2)\n  --rounding <n>        Corner rounding 0-60 (default 10)\n  --rounding-power <f>  Corner squircle power 1.0-10.0 (default 2.0)\n  --blur <on|off>       Enable or disable blur (on|off|true|false)\n  --blur-size <n>       Blur kernel size 0-30 (default 8)\n  --blur-passes <n>     Blur passes 0-10 (default 3)\n  --shadow <on|off>     Enable or disable shadows (on|off|true|false)\n  --shadow-range <n>    Shadow range 0-100 (default 12)\n  --active-opacity <f>  Active window opacity 0.1-1.0 (default 1.0)\n  --inactive-opacity <f> Inactive window opacity 0.1-1.0 (default 1.0)\n  --follow-mouse <n>    Focus follows mouse 0-2 (default 1)\n  --ephemeral           Do not persist the settings to disk\n  --dry-run             Preview without running\n  --yes                 Confirm a mutating action\n\nGeometry and decoration apply live and persist under \$XDG_STATE_HOME\n(hornero/hypr/windows/current) and appearance-hyprland.lua so reloads\npreserve them. Rules live in the user window-rules overlay.\nHyprland only; Niri uses its own native window configuration.\n\nExamples:\n  horneroctl hypr windows status\n  horneroctl hypr windows set --gaps-in 8 --rounding 14 --blur on --yes\n  horneroctl hypr windows rules add --match class --pattern kitty --effect float --yes\n  horneroctl hypr windows restore --yes\n'
 		}
 		'hypr cursor' {
 			return 'Usage: horneroctl hypr cursor <status|set|restore> [options]\n\n  status              Cursor theme and size with its source (read-only)\n  set --size N [--dry-run] [--yes]\n                      Set the cursor size 8-96 via hyprctl\n                      setcursor; persists for restore\n  restore [--dry-run] [--yes]\n                      Re-apply the persisted cursor size\n\nHyprland does not expose the live cursor size back; status\nreports the persisted size, else XCURSOR_SIZE, else 24, and\nnames the source. Session apps read XCURSOR_SIZE at start.\n\nExamples:\n  horneroctl hypr cursor status\n  horneroctl hypr cursor set --size 32 --yes\n  horneroctl hypr cursor restore --yes\n'

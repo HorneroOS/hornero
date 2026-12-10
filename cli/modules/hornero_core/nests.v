@@ -755,7 +755,7 @@ fn apply_nest_shell_fields(nest NestSpec) !string {
 		doc = parsed.as_map()
 	}
 	mut appearance := jmap(doc, 'appearance')
-	appearance['personality'] = json2.Any(nest.personality)
+	apply_personality_shell_appearance(mut appearance, personality_profile(nest.personality))
 	if nest.has_chromatic || nest.chromatic.variant.len > 0 {
 		mut chrom := jmap(appearance, 'chromatic')
 		if nest.chromatic.variant.len > 0 {
@@ -896,6 +896,10 @@ pub fn nest_apply_report_with(opts NestApplyOptions, deps AppearanceBackends) Co
 	}
 	shell_path := apply_nest_shell_fields(nest) or {
 		return fail_result(name, 'cannot persist shell settings for nest "${nest.id}" (snapshot ${snap_id} preserved): ${err.msg()}')
+	}
+	prop := propagate_personality_full_stack(personality_profile(nest.personality))
+	for w in prop.warnings {
+		warnings << w
 	}
 	exp_ok, exp_err := apply_nest_experience_mode(nest.experience_mode)
 	if !exp_ok {

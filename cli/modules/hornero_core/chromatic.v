@@ -111,6 +111,7 @@ fn default_chromatic_reload(mode string, theme SignalTheme, gtk_theme string, ic
 		warnings << 'GTK apply failed: ${gtk.message}'
 	}
 	sync_kitty_include(chromatic_theme_id)
+	ensure_gtk_personality_imports()
 	sync_qt6ct_palette(chromatic_theme_id)
 	default_reload()
 	return warnings
@@ -552,6 +553,11 @@ fn plan_chromatic_outputs(g Generated) !([]PlannedWrite, []string) {
 		PlannedWrite{
 			path:     out.cava_theme
 			content:  render_signal_cava(t)
+			optional: true
+		},
+		PlannedWrite{
+			path:     kitty_hornero_colors_path()
+			content:  render_signal_kitty_with_personality(t, resolve_active_personality_profile())
 			optional: true
 		},
 	]
