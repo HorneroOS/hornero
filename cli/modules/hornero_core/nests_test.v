@@ -64,7 +64,7 @@ fn sample_nest_json() string {
   "layoutPreset": "hornero-left",
   "experienceMode": "everyday",
   "workspaceFace": "morph",
-  "wallpaper": "hornero-signal-night/signal-grid-night.png",
+  "wallpaper": "hornero-signal-night/hornero-signal-night-01.png",
   "recommendedExtensions": ["hornero-calendar", "hornero-weather"]
 }\n'
 }

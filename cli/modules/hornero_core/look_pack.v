@@ -10,10 +10,12 @@ import x.json2
 // the settings that differ from the factory defaults, keyed by dotted path.
 // Import validates every entry against the factory file: the path must be a
 // customisation path that exists there, the value must have the same type,
-// and numbers are clamped to 0..10x the factory value. User data (apps,
+// and numbers are clamped to config/ranges.json when available (else 0..10x
+// the factory value, or +-1000 for zero/negative factories). User data (apps,
 // paths, favourites, layouts, plugins) is never exported or imported.
 
 pub const look_pack_schema = 'hornero/look-pack@1'
+pub const look_pack_ranges_schema = 'hornero/ranges@1'
 
 // Keep in sync with SECTIONS / EXCLUDED in shell services/customisation.js.
 const look_pack_sections = ['appearance', 'border', 'notifs', 'osd', 'session', 'lock', 'sidebar',
@@ -22,7 +24,8 @@ const look_pack_sections = ['appearance', 'border', 'notifs', 'osd', 'session', 
 const look_pack_excluded = ['launcher.favouriteApps', 'launcher.hiddenApps', 'launcher.actions',
 	'session.commands', 'session.icons', 'bar.bars', 'bar.perScreen', 'bar.excludedScreens',
 	'controlCenter.appearanceOpenSections', 'appearance.transparency.elements', 'appearance.chromatic',
-	'utilities.vpn', 'launcher.useFuzzy']
+	'utilities.vpn', 'launcher.useFuzzy', 'launcher.maxWallpapers', 'launcher.sizes.wallpaperWidth',
+	'launcher.sizes.wallpaperHeight']
 
 fn look_pack_is_customisation(path string) bool {
 	top := path.all_before('.')
@@ -114,14 +117,92 @@ pub fn look_pack_export_text(current map[string]json2.Any, factory map[string]js
 	return json2.encode(pack, prettify: true, escape_unicode: true) + '\n'
 }
 
+pub struct LookPackRange {
+pub:
+	min f64
+	max f64
+}
+
 pub struct LookPackVerdict {
 pub mut:
 	accepted map[string]json2.Any
 	rejected []string
 }
 
-// look_pack_validate checks a decoded pack against the factory file.
+// look_pack_read_ranges parses a Control Center ranges.json document (`hornero/ranges@1`).
+pub fn look_pack_read_ranges(path string) !map[string]LookPackRange {
+	doc := look_pack_read_object(path)!
+	if 'schema' in doc && doc['schema'].str() != look_pack_ranges_schema {
+		return error('${path}: unexpected ranges schema (expected ${look_pack_ranges_schema})')
+	}
+	if 'ranges' !in doc || doc['ranges'] !is map[string]json2.Any {
+		return error('${path}: missing ranges object')
+	}
+	raw_ranges := doc['ranges'].as_map()
+	mut out := map[string]LookPackRange{}
+	for k, entry_any in raw_ranges {
+		if entry_any !is map[string]json2.Any {
+			continue
+		}
+		entry := entry_any.as_map()
+		if 'min' !in entry || 'max' !in entry {
+			continue
+		}
+		if look_pack_kind(entry['min']) != 'number' || look_pack_kind(entry['max']) != 'number' {
+			continue
+		}
+		lo := entry['min'].f64()
+		hi := entry['max'].f64()
+		if math.is_nan(lo) || math.is_inf(lo, 0) || math.is_nan(hi) || math.is_inf(hi, 0)
+			|| lo > hi {
+			continue
+		}
+		out[k] = LookPackRange{
+			min: lo
+			max: hi
+		}
+	}
+	return out
+}
+
+// look_pack_discover_ranges_file locates the shell's config/ranges.json if present.
+pub fn look_pack_discover_ranges_file(factory_path string) string {
+	mut candidates := []string{}
+	env_ranges := os.getenv('HORNERO_SHELL_RANGES_FILE')
+	if env_ranges.len > 0 {
+		candidates << env_ranges
+	}
+	if factory_path.len > 0 {
+		candidates << os.join_path(os.dir(factory_path), 'ranges.json')
+	}
+	candidates << os.join_path(resolve_quickshell_config_dir(), 'config', 'ranges.json')
+	mut system_dirs := os.getenv('XDG_CONFIG_DIRS')
+	if system_dirs.len == 0 {
+		system_dirs = '/etc/xdg'
+	}
+	for dir in system_dirs.split(':') {
+		trimmed := dir.trim_space()
+		if trimmed.len > 0 {
+			candidates << os.join_path(trimmed, 'quickshell', 'hornero', 'config', 'ranges.json')
+		}
+	}
+	candidates << os.join_path(os.getwd(), 'config', 'ranges.json')
+	for cand in candidates {
+		if cand.len > 0 && os.is_file(cand) {
+			return cand
+		}
+	}
+	return ''
+}
+
+// look_pack_validate checks a decoded pack against the factory file (standalone fallback).
 pub fn look_pack_validate(pack map[string]json2.Any, factory map[string]json2.Any) !LookPackVerdict {
+	return look_pack_validate_with_ranges(pack, factory, map[string]LookPackRange{})
+}
+
+// look_pack_validate_with_ranges checks a decoded pack against the factory file
+// and clamps numeric settings to the canonical Control Center slider ranges when provided.
+pub fn look_pack_validate_with_ranges(pack map[string]json2.Any, factory map[string]json2.Any, ranges map[string]LookPackRange) !LookPackVerdict {
 	if 'schema' !in pack || pack['schema'].str() != look_pack_schema || 'values' !in pack
 		|| pack['values'] !is map[string]json2.Any {
 		return error('not a Hornero look pack (expected schema ${look_pack_schema})')
@@ -150,8 +231,12 @@ pub fn look_pack_validate(pack map[string]json2.Any, factory map[string]json2.An
 				verdict.rejected << '${path}: not a number'
 				continue
 			}
-			lo := if base > 0 { 0.0 } else { base - 1000.0 }
-			hi := if base > 0 { math.max(base * 10.0, 10.0) } else { base + 1000.0 }
+			mut lo := if base > 0 { 0.0 } else { base - 1000.0 }
+			mut hi := if base > 0 { math.max(base * 10.0, 10.0) } else { base + 1000.0 }
+			if path in ranges {
+				lo = ranges[path].min
+				hi = ranges[path].max
+			}
 			clamped := math.max(lo, math.min(hi, x))
 			if clamped != x {
 				verdict.accepted[path] = json2.Any(clamped)
@@ -189,6 +274,7 @@ pub struct LookPackImportOptions {
 pub:
 	file    string
 	factory string
+	ranges  string
 	dry_run bool
 	yes     bool
 }
@@ -241,13 +327,33 @@ pub fn config_look_import_report(opts LookPackImportOptions) CommandResult {
 		return fail_result('config import', '${err.msg()}\nPass the factory defaults with --factory <shell.default.json>.')
 	}
 	pack := look_pack_read_object(opts.file) or { return fail_result('config import', err.msg()) }
-	verdict := look_pack_validate(pack, factory) or { return fail_result('config import', err.msg()) }
+	mut ranges := map[string]LookPackRange{}
+	mut ranges_file := ''
+	if opts.ranges.len > 0 {
+		ranges_file = opts.ranges
+		ranges = look_pack_read_ranges(ranges_file) or {
+			return fail_result('config import', err.msg())
+		}
+	} else {
+		ranges_file = look_pack_discover_ranges_file(fac_file)
+		if ranges_file.len > 0 {
+			ranges = look_pack_read_ranges(ranges_file) or {
+				return fail_result('config import', err.msg())
+			}
+		}
+	}
+	verdict := look_pack_validate_with_ranges(pack, factory, ranges) or {
+		return fail_result('config import', err.msg())
+	}
 	conf := shell_config_file(resolve_paths())
 	summary := 'accepted ${verdict.accepted.len}, skipped ${verdict.rejected.len}'
 	mut data := {
 		'config':   conf
 		'accepted': verdict.accepted.len.str()
 		'skipped':  verdict.rejected.len.str()
+	}
+	if ranges_file.len > 0 {
+		data['ranges'] = ranges_file
 	}
 	if verdict.rejected.len > 0 {
 		data['skipped_detail'] = verdict.rejected.join('; ')
