@@ -51,7 +51,8 @@ fn valid_backup_id(id string) bool {
 }
 
 // resolve_backup_archive maps a restore id to an existing archive: the
-// exact filename first, then the `<id>.tar.gz` stem.
+// exact filename first, then the `<id>.tar.gz` stem, then the newest
+// timestamped `<YYYYMMDD_HHMMSS>_<id>.tar.gz` archive.
 fn resolve_backup_archive(id string) !string {
 	dir := resolve_backup_dir()
 	if !valid_backup_id(id) {
@@ -61,6 +62,15 @@ fn resolve_backup_archive(id string) !string {
 	for c in candidates {
 		if valid_backup_id(c) && os.is_file(os.join_path(dir, c)) {
 			return os.join_path(dir, c)
+		}
+	}
+	if os.is_dir(dir) {
+		entries := os.ls(dir) or { []string{} }
+		suffix := '_${id}.tar.gz'
+		mut matches := entries.filter(it.ends_with(suffix) && os.is_file(os.join_path(dir, it)))
+		if matches.len > 0 {
+			matches.sort()
+			return os.join_path(dir, matches[matches.len - 1])
 		}
 	}
 	return error('backup not found: ${id} in ${dir}.\nRun: horneroctl backup list')
