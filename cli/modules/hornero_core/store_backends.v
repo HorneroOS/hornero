@@ -44,6 +44,7 @@ pub fn resolve_curl_bin() string {
 }
 
 pub fn resolve_store_qs_bin() string {
+	ensure_quickshell_ipc_config()
 	return leaf_bin('HORNERO_QS_BIN', 'qs')
 }
 

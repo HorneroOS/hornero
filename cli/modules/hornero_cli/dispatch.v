@@ -53,7 +53,9 @@ pub fn dispatch(args []string) int {
 				h = command_help(rest[1])
 			}
 			if h.len == 0 {
-				eprintln_human("Unknown command: ${rest[1]}\nRun 'horneroctl help' for usage.")
+				if mode != .quiet {
+					eprintln_human("Unknown command: ${rest[1]}\nRun 'horneroctl help' for usage.")
+				}
 				return 1
 			}
 			print_human(h)
@@ -81,7 +83,9 @@ pub fn dispatch(args []string) int {
 		if mode == .json {
 			return render_error(hornero_core.err_usage('${first}.unknown', "unknown command: ${first}.\nRun 'horneroctl help' for usage."), mode)
 		}
-		eprintln_human("Unknown command: ${first}\nRun 'horneroctl help' for usage.")
+		if mode != .quiet {
+			eprintln_human("Unknown command: ${first}\nRun 'horneroctl help' for usage.")
+		}
 		return 2
 	}
 	if wants_help(rest) {

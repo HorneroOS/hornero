@@ -107,7 +107,7 @@ pub fn run_exec(spec ExecSpec) ExecReport {
 	}
 	mut exec_args := []string{}
 	if spec.timeout_sec > 0 {
-		exec_args = ['timeout', '-s', 'KILL', spec.timeout_sec.str(), spec.prog]
+		exec_args = ['timeout', '-k', '10s', spec.timeout_sec.str(), spec.prog]
 	} else {
 		exec_args << spec.prog
 	}
