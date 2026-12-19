@@ -311,7 +311,7 @@ jobs:
           scripts/stamp-aur-package.sh "${tag}" /tmp/assets "${pkgbuild}"
           grep -E '^(pkgver|source_|sha256sums_)' "${pkgbuild}"
       - name: Publish AUR package
-        uses: HorneroOS/github-actions-aur-publish@507f0dba7755bdc2ad351232405bd7e4cd4a4a67  # v1
+        uses: ulises-jeremias/github-actions-aur-publish@141c8c9c99adf9617eda70fd8e8310e1acc3293d  # v1.2.1
         with:
           pkgname: horneroctl-bin
           pkgbuild: packaging/horneroctl-bin/PKGBUILD
