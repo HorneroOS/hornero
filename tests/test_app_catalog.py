@@ -64,6 +64,21 @@ def test_canonical_catalog_invariants():
     assert "epic-games-launcher" not in profiles["gaming"]["apps"]
     assert "fortnite" not in profiles["gaming"]["apps"]
 
+    collections = {c["id"]: c for c in doc["collections"]}
+    for aid, pkg in (("veasel-code", "veasel-code-bin"), ("veasel-desktop", "veasel-desktop-bin")):
+        veasel = apps[aid]
+        assert veasel["featured"] is True
+        assert veasel.get("featured_badge")
+        assert aid in collections["start-coding"]["apps"]
+        assert aid in collections["ai-workstation"]["apps"]
+        assert aid in profiles["software-development"]["apps"]
+        assert aid in profiles["ai-native-workstation"]["apps"]
+        veasel_aur = [s for s in veasel["sources"] if s["backend"] == "aur"]
+        assert veasel_aur and veasel_aur[0]["package_id"] == pkg
+        assert "veasel-labs/aur-package" in veasel_aur[0]["recommended_reason"]
+        assert "veasel-labs/aur-package" in veasel_aur[0]["recommended_reason_es"]
+        assert "Community-maintained" not in veasel_aur[0]["recommended_reason"]
+
 
 def test_validator_rejects_broken_launcher_managed_and_consent(tmp_path):
     doc = json.loads((ROOT / "catalog" / "apps.v1.json").read_text(encoding="utf-8"))

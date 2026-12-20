@@ -172,8 +172,8 @@ def validate_catalog(catalog_path: Path = DEFAULT_CATALOG, schema_path: Path = D
                 errors.append(f"profile {prof['id']}: unknown proprietaryOptIn app id {aid}")
 
     featured_count = sum(1 for a in apps if a.get("featured"))
-    if not (40 <= featured_count <= 48):
-        errors.append(f"featured app count must be 40..48, got {featured_count}")
+    if not (40 <= featured_count <= 50):
+        errors.append(f"featured app count must be 40..50, got {featured_count}")
 
     return errors
 

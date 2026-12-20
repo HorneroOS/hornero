@@ -19,4 +19,8 @@ components:
 notes: >-
   The concrete developer package set lands with real package builds
   and is tracked against this profile; until then the profile pins
-  composition only, not packages.
+  composition only, not packages. Featured local-first V-native AI
+  coding and agent apps in the canonical catalog (catalog/apps.v1.json)
+  for developer workstations include Veasel Code (veasel-code-bin) and
+  Veasel Desktop (veasel-desktop-bin), maintained upstream in
+  veasel-labs/aur-package, alongside veasel-self-hosted (`veasel node run`).
