@@ -150,7 +150,9 @@
         "google-antigravity-ide",
         "hermes-agent",
         "open-webui",
-        "alpaca"
+        "alpaca",
+        "veasel-code",
+        "veasel-desktop"
       ]
     },
     {
@@ -167,6 +169,7 @@
         "cursor",
         "opencode",
         "veasel-code",
+        "veasel-desktop",
         "agent-toolkit",
         "neovim",
         "lazygit",
@@ -393,6 +396,7 @@
         "lazygit",
         "opencode",
         "veasel-code",
+        "veasel-desktop",
         "agent-toolkit",
         "podman-desktop",
         "dbeaver",
@@ -419,6 +423,7 @@
         "hermes-agent",
         "agent-toolkit",
         "veasel-code",
+        "veasel-desktop",
         "zed"
       ],
       "proprietaryOptIn": [
@@ -3729,13 +3734,15 @@
         "open-source"
       ],
       "collections": [
-        "start-coding"
+        "start-coding",
+        "ai-workstation"
       ],
       "profiles": [
         "software-development",
         "ai-native-workstation"
       ],
       "featured": true,
+      "featured_badge": "Featured · Local-First AI",
       "priority": 100,
       "publisher": "Veasel Labs",
       "homepage": "https://veasel.dev",
@@ -3776,13 +3783,13 @@
           "package_id": "veasel-code-bin",
           "remote": "aur",
           "verified": false,
-          "maintainer": "AUR Community",
+          "maintainer": "Veasel Labs (veasel-labs/aur-package)",
           "signature_available": false,
           "update_mechanism": "AUR helper (yay/paru)",
           "scope": "system",
           "sandboxed": false,
-          "recommended_reason": "Community-maintained AUR package (veasel-code-bin); inspect PKGBUILD before building.",
-          "recommended_reason_es": "Paquete comunitario de AUR (veasel-code-bin); revisá el PKGBUILD antes de compilar."
+          "recommended_reason": "Official upstream AUR package (veasel-code-bin) maintained by Veasel Labs in veasel-labs/aur-package; inspect PKGBUILD before building.",
+          "recommended_reason_es": "Paquete oficial de AUR (veasel-code-bin) mantenido por Veasel Labs en veasel-labs/aur-package; revisá el PKGBUILD antes de compilar."
         }
       ],
       "permissions_note": "Runs with standard user or system package privileges.",
@@ -18354,10 +18361,17 @@
         "ai-coding-ide",
         "open-source"
       ],
-      "collections": [],
-      "profiles": [],
-      "featured": false,
-      "priority": 50,
+      "collections": [
+        "start-coding",
+        "ai-workstation"
+      ],
+      "profiles": [
+        "software-development",
+        "ai-native-workstation"
+      ],
+      "featured": true,
+      "featured_badge": "Featured · Local-First AI",
+      "priority": 95,
       "publisher": "Veasel Labs",
       "homepage": "https://veasel.dev",
       "repository": "https://github.com/veasel-labs/veasel",
@@ -18397,13 +18411,13 @@
           "package_id": "veasel-desktop-bin",
           "remote": "aur",
           "verified": false,
-          "maintainer": "AUR Community",
+          "maintainer": "Veasel Labs (veasel-labs/aur-package)",
           "signature_available": false,
           "update_mechanism": "AUR helper (yay/paru)",
           "scope": "system",
           "sandboxed": false,
-          "recommended_reason": "Community-maintained AUR package (veasel-desktop-bin); inspect PKGBUILD before building.",
-          "recommended_reason_es": "Paquete comunitario de AUR (veasel-desktop-bin); revisá el PKGBUILD antes de compilar."
+          "recommended_reason": "Official upstream AUR package (veasel-desktop-bin) maintained by Veasel Labs in veasel-labs/aur-package; inspect PKGBUILD before building.",
+          "recommended_reason_es": "Paquete oficial de AUR (veasel-desktop-bin) mantenido por Veasel Labs en veasel-labs/aur-package; revisá el PKGBUILD antes de compilar."
         }
       ],
       "permissions_note": "Runs with standard user or system package privileges.",

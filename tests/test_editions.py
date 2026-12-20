@@ -130,6 +130,13 @@ def test_agents_extend_server_without_host_docker_or_desktop_stack():
     model = catalogue["editions"]["agents"]["workloadModel"]
     assert model["hostDockerSocket"] == "forbidden"
     assert model["secretsInImage"] == "forbidden"
+    featured_rt = model["featuredAgentRuntime"]
+    assert featured_rt["id"] == "veasel"
+    assert featured_rt["cliPackage"] == "veasel-code-bin"
+    assert featured_rt["desktopPackage"] == "veasel-desktop-bin"
+    assert featured_rt["selfHostedMode"] == "veasel-self-hosted"
+    assert featured_rt["nodeCommand"] == "veasel node run"
+    assert featured_rt["installMethod"] == "aur-manual"
 
 
 def test_studio_inherits_desktop_and_selected_compositor():

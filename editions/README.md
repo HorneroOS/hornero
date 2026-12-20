@@ -17,9 +17,14 @@ ISO, preinstalled QCOW2 VM image, and Arch/AUR paths. Both **Hyprland**
 **Server** and **Agents** remain planned until their install, runtime,
 security, and acceptance work is complete.
 
-Agents inherit Server and use a rootless Podman/systemd direction. The
-catalogue explicitly forbids the host Docker socket and secrets in images.
-Hermes is the first workload target, not the host architecture. Studio inherits
+Agents inherit Server and use a rootless Podman/systemd direction (`podman` and
+`crun` in the core package set). The catalogue explicitly forbids the host
+Docker socket and secrets in images. Hermes is the first workload target, not
+the host architecture. Veasel (`veasel-code-bin` / `veasel-desktop-bin`, plus
+`veasel-self-hosted` / `veasel node run` alongside rootless `podman`/`crun`) is
+documented as the featured local-first V-native AI coding and agent runtime;
+its official upstream AUR packages live in `veasel-labs/aur-package` and stay
+outside the core Pacman package set (manual/opt-in install). Studio inherits
 Desktop and records REAPER/yabridge as optional user-licensed integrations;
 those packages and proprietary plugins are excluded from the core package set.
 

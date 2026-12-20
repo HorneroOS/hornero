@@ -108,6 +108,7 @@
           "collections": { "type": "array", "items": { "type": "string" } },
           "profiles": { "type": "array", "items": { "type": "string" } },
           "featured": { "type": "boolean" },
+          "featured_badge": { "type": "string", "minLength": 1 },
           "priority": { "type": "integer", "minimum": 0 },
           "publisher": { "type": "string", "minLength": 1 },
           "homepage": { "type": "string" },

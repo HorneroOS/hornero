@@ -569,6 +569,15 @@ editions:
       runtime: podman-rootless
       serviceManager: systemd-user-quadlet
       firstWorkload: hermes-agent
+      featuredAgentRuntime:
+        id: veasel
+        name: Veasel (local-first V-native AI coding & agent runtime)
+        cliPackage: veasel-code-bin
+        desktopPackage: veasel-desktop-bin
+        selfHostedMode: veasel-self-hosted
+        nodeCommand: "veasel node run"
+        installMethod: aur-manual
+        sourceRepo: https://github.com/veasel-labs/aur-package
       hostDockerSocket: forbidden
       secretsInImage: forbidden
   studio:
