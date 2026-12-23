@@ -101,6 +101,7 @@ fn default_apps_terminal_name(terminal string) string {
 		'kitty' { 'Kitty Terminal' }
 		'alacritty' { 'Alacritty' }
 		'ghostty' { 'Ghostty' }
+		'witty' { 'Witty' }
 		'xterm' { 'XTerm' }
 		else { terminal }
 	}
@@ -130,6 +131,7 @@ fn default_apps_xdg_terminal_name(id string) string {
 		'kitty.desktop' { 'Kitty Terminal' }
 		'Alacritty.desktop' { 'Alacritty' }
 		'com.mitchellh.ghostty.desktop' { 'Ghostty' }
+		'com.witty_terminal.witty.desktop' { 'Witty' }
 		else { id }
 	}
 }

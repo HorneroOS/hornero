@@ -19848,6 +19848,65 @@
       "deprecated": false
     },
     {
+      "id": "witty",
+      "name": "Witty",
+      "aliases": [],
+      "summary": "Fast GPU-accelerated terminal emulator written in V",
+      "summary_es": "Emulador de terminal rápido acelerado por GPU escrito en V",
+      "description": "Cross-platform GPU-accelerated terminal emulator written in V with SIMD VT parsing, Ghostty-compatible config and themes, and Kitty graphics protocol support.",
+      "description_es": "Emulador de terminal multiplataforma acelerado por GPU escrito en V con análisis VT SIMD, configuración y temas compatibles con Ghostty y protocolo gráfico de Kitty.",
+      "category": "development",
+      "tags": [
+        "terminal",
+        "gpu",
+        "development",
+        "open-source"
+      ],
+      "collections": [],
+      "profiles": [],
+      "featured": false,
+      "priority": 60,
+      "publisher": "Witty Terminal",
+      "homepage": "https://witty-terminal.github.io/witty/",
+      "repository": "https://github.com/witty-terminal/witty",
+      "support_url": "https://github.com/witty-terminal/witty/issues",
+      "icon": "com.witty_terminal.witty",
+      "license": "MIT",
+      "is_open_source": true,
+      "pricing": "free",
+      "requires_account": false,
+      "architectures": [
+        "x86_64",
+        "aarch64"
+      ],
+      "wayland_support": "xwayland",
+      "gpu_requirement": "none",
+      "hardware_notes": "",
+      "stability": "stable",
+      "status": "pending_verification",
+      "recommended_source": "aur",
+      "sources": [
+        {
+          "backend": "aur",
+          "provenance": "community_package",
+          "package_id": "witty-bin",
+          "remote": "aur",
+          "verified": false,
+          "maintainer": "Witty Terminal (witty-terminal/aur-package)",
+          "signature_available": true,
+          "update_mechanism": "AUR helper (yay/paru)",
+          "scope": "system",
+          "sandboxed": false,
+          "recommended_reason": "AUR prebuilt package (witty-bin) from witty-terminal/aur-package; pending live AUR verification.",
+          "recommended_reason_es": "Paquete precompilado de AUR (witty-bin) de witty-terminal/aur-package; pendiente de verificación en AUR."
+        }
+      ],
+      "permissions_note": "AUR package; runs unsandboxed with system permissions.",
+      "known_limitations": "Pending verification on aur.archlinux.org (witty-bin); runs via XWayland on Wayland compositors.",
+      "last_verified": "2026-12-23",
+      "deprecated": false
+    },
+    {
       "id": "alacritty",
       "name": "Alacritty",
       "aliases": [],

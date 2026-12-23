@@ -43,7 +43,7 @@ fn appearance_command_help(name string) ?string {
 Colours come only from the selected schema-v2 theme. Applying one
 atomically writes \$XDG_STATE_HOME/hornero/signal/scheme.json (the
 file the shell watches) plus the Hyprland, hyprlock, Alacritty,
-Ghostty, btop and Cava colour files, and switches the kitty theme
+Ghostty, Witty, btop and Cava colour files, and switches the kitty theme
 include. Wallpapers never recolour. External tools (gsettings,
 hyprctl, quickshell IPC, night-mode tools) keep HORNERO_*_BIN
 overrides.
@@ -402,7 +402,7 @@ Examples:
   set <mime> <app> [--dry-run|--yes]
                     Set the default .desktop app for a MIME type
                     via xdg-mime (needs --yes)
-  set terminal <kitty|alacritty|ghostty> [--dry-run|--yes]
+  set terminal <kitty|alacritty|ghostty|witty> [--dry-run|--yes]
                     Set the installed terminal in Exo, XDG, and Shell
 
 List source: handlr MIME associations and installed desktop names;

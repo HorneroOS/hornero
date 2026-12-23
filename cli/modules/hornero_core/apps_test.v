@@ -115,7 +115,7 @@ fn test_terminal_file_new_window_uses_selected_terminal() {
 		os.rmdir_all(root) or {}
 	}
 
-	for terminal in ['kitty', 'alacritty', 'ghostty'] {
+	for terminal in ['kitty', 'alacritty', 'ghostty', 'witty'] {
 		os.write_file(os.join_path(config_home, 'xfce4', 'helpers.rc'), 'TerminalEmulator=${terminal}\n') or {
 			assert false
 		}
@@ -130,8 +130,8 @@ fn test_terminal_file_new_window_uses_selected_terminal() {
 		assert r.data['command_line'].contains(os.executable())
 		assert r.data['command_line'].contains('Folder With Spaces')
 		assert r.data['command_line'].contains('--last-dir')
-		if terminal == 'ghostty' {
-			assert r.data['command_line'].contains('ghostty --class=com.horneroos.yazi-popup -e')
+		if terminal in ['ghostty', 'witty'] {
+			assert r.data['command_line'].contains('${terminal} --class=com.horneroos.yazi-popup -e')
 		} else {
 			assert r.data['command_line'].contains('yazi-popup')
 			assert r.data['command_line'].contains('${terminal} --class yazi-popup -e')

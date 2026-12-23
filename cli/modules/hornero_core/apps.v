@@ -353,8 +353,8 @@ pub:
 
 fn terminal_file_new_window_report(opts TerminalFileOptions) CommandResult {
 	terminal := default_terminal_id()
-	if terminal !in ['kitty', 'alacritty', 'ghostty'] {
-		return fail_result('apps terminal-file --new-window', 'no supported default terminal is configured (expected kitty, alacritty, or ghostty in ~/.config/xfce4/helpers.rc). Set one with `horneroctl config default-apps set terminal <kitty|alacritty|ghostty> --yes`.')
+	if terminal !in ['kitty', 'alacritty', 'ghostty', 'witty'] {
+		return fail_result('apps terminal-file --new-window', 'no supported default terminal is configured (expected kitty, alacritty, ghostty, or witty in ~/.config/xfce4/helpers.rc). Set one with `horneroctl config default-apps set terminal <kitty|alacritty|ghostty|witty> --yes`.')
 	}
 	bin := find_on_path(terminal)
 	if bin.len == 0 && !opts.dry_run {
@@ -368,9 +368,9 @@ fn terminal_file_new_window_report(opts TerminalFileOptions) CommandResult {
 			args << 'yazi-popup'
 			args << '-e'
 		}
-		'ghostty' {
-			// Ghostty's GTK application ID must be reverse-DNS; a plain
-			// window class is ignored and breaks compositor matching.
+		'ghostty', 'witty' {
+			// Ghostty and Witty reverse-DNS application IDs ensure
+			// compositor matching for the floating popup rule.
 			args << '--class=com.horneroos.yazi-popup'
 			args << '-e'
 		}

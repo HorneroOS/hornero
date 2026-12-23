@@ -101,12 +101,12 @@ fn test_doctor_returns_checks() {
 }
 
 fn test_doctor_terminal_checks_report_available_choices_and_selection() {
-	checks := terminal_doctor_checks(['kitty', 'ghostty'], 'ghostty')
+	checks := terminal_doctor_checks(['kitty', 'ghostty', 'witty'], 'witty')
 	assert checks.len == 2
 	assert checks[0].ok
-	assert checks[0].detail == 'available: kitty, ghostty'
+	assert checks[0].detail == 'available: kitty, ghostty, witty'
 	assert checks[1].ok
-	assert checks[1].detail == 'ghostty is installed and selected'
+	assert checks[1].detail == 'witty is installed and selected'
 }
 
 fn test_doctor_terminal_checks_flag_missing_selected_terminal() {

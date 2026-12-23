@@ -228,6 +228,9 @@ fn test_ghostty_reload_falls_back_when_user_service_reload_fails() {
 	pkill_calls := os.read_file(pkill_log) or { '' }
 	assert systemctl_calls == '--user is-active --quiet app-com.mitchellh.ghostty.service\n--user reload app-com.mitchellh.ghostty.service\n'
 	assert pkill_calls == '-USR2 -x ghostty\n'
+	os.write_file(pkill_log, '') or { assert false }
+	reload_witty_theme()
+	assert (os.read_file(pkill_log) or { '' }) == '-USR2 -x witty\n'
 	os.setenv('PATH', old_path, true)
 	os.unsetenv('HORNERO_TEST_SYSTEMCTL_LOG')
 	os.unsetenv('HORNERO_TEST_PKILL_LOG')

@@ -381,7 +381,7 @@ Examples:
 			return 'Usage: horneroctl apps terminal-file [--path PATH] [--select FILE] [--last-dir] [--new-window] [--cheatsheet] [--fix-previews] [--dry-run]
 
   open (default)      Open yazi via hornero-yazi (view-open, no --yes)
-  --new-window        Open Yazi in the configured Kitty, Alacritty, or Ghostty terminal
+  --new-window        Open Yazi in the configured Kitty, Alacritty, Ghostty, or Witty terminal
   --cheatsheet        Print the keybinding reference (read-only)
   --fix-previews      Diagnose preview dependencies (read-only)
 
