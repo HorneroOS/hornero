@@ -54,6 +54,7 @@ fn test_default_apps_list_runs_native() {
 	b2_write('${b2_root}/bin/handlr', '#!/bin/sh\necho "hx-test-fake-12345.desktop"\nexit 0\n')
 	b2_write('${b2_root}/bin/kitty', '#!/bin/sh\nexit 0\n')
 	b2_write('${b2_root}/bin/ghostty', '#!/bin/sh\nexit 0\n')
+	b2_write('${b2_root}/bin/witty', '#!/bin/sh\nexit 0\n')
 	os.setenv('HORNERO_HANDLR_BIN', '${b2_root}/bin/handlr', true)
 	b2_write('${b2_root}/config/xfce4/helpers.rc', 'TerminalEmulator=kitty\n')
 	b2_write('${b2_root}/config/xdg-terminals.list', '# default\nkitty.desktop\nAlacritty.desktop\n')
@@ -69,7 +70,7 @@ fn test_default_apps_list_runs_native() {
 	assert r.message.contains('XDG Terminal Preference  Kitty Terminal')
 	assert r.data['terminal_shell'] == 'kitty'
 	assert r.data['terminal_shell_id'] == 'kitty'
-	assert r.data['terminals_available'] == 'kitty,ghostty'
+	assert r.data['terminals_available'] == 'kitty,ghostty,witty'
 	assert r.message.contains('Hornero Shell Terminal  Kitty Terminal')
 	assert r.data['web-browser'] == 'hx-test-fake-12345.desktop'
 	b2_write('${b2_root}/config/xfce4/helpers.rc', 'TerminalEmulator=ghostty\n')
@@ -78,6 +79,14 @@ fn test_default_apps_list_runs_native() {
 	assert ghostty.message.contains('Ghostty')
 	assert ghostty.data['terminal'] == 'Ghostty'
 	assert ghostty.data['terminal_shell'] == 'kitty'
+	b2_write('${b2_root}/config/xfce4/helpers.rc', 'TerminalEmulator=witty\n')
+	b2_write('${b2_root}/config/xdg-terminals.list', 'com.witty_terminal.witty.desktop\nkitty.desktop\n')
+	witty := default_apps_list_report(DefaultAppsListOptions{})
+	assert witty.ok
+	assert witty.message.contains('Witty')
+	assert witty.data['terminal'] == 'Witty'
+	assert witty.data['terminal_xdg'] == 'com.witty_terminal.witty.desktop'
+	assert witty.message.contains('XDG Terminal Preference  Witty')
 	os.unsetenv('HORNERO_HANDLR_BIN')
 	os.unsetenv('XDG_CONFIG_HOME')
 	os.setenv('PATH', old_path, true)

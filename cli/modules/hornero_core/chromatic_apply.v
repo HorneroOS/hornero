@@ -369,7 +369,7 @@ pub fn chromatic_off(o ChromaticOptions, deps ChromaticBackends) ChromaticReply 
 	mut tracked := [signal_scheme_file()]
 	out := signal_output_paths()
 	tracked << [out.hyprland_lua, out.hyprlock_conf, out.alacritty_toml, out.ghostty_theme,
-		out.btop_theme, out.cava_theme]
+		out.witty_theme, out.btop_theme, out.cava_theme]
 	for m in list_template_manifests().manifests {
 		if p := jail_output(m.output) {
 			if p !in tracked {

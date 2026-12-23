@@ -544,6 +544,12 @@ pub fn render_signal_ghostty(t SignalTheme) string {
 	return lines.join('\n') + '\n'
 }
 
+// render_signal_witty renders the Witty "Hornero Dynamic" theme using the
+// Ghostty-compatible palette format.
+pub fn render_signal_witty(t SignalTheme) string {
+	return render_signal_ghostty(t)
+}
+
 // signal_btop_keys maps btop's native theme keys to roles ('' = unset).
 const signal_btop_keys = [['main_bg', ''], ['main_fg', 'ink'], ['title', 'ink'], ['hi_fg', 'signal'],
 	['selected_bg', 'cueWell'], ['selected_fg', 'onCueWell'], ['inactive_fg', 'inkFaint'],
@@ -659,6 +665,7 @@ pub:
 	hyprlock_conf  string
 	alacritty_toml string
 	ghostty_theme  string
+	witty_theme    string
 	btop_theme     string
 	cava_theme     string
 	mango_conf     string
@@ -679,6 +686,7 @@ pub fn signal_output_paths() SignalOutputs {
 		hyprlock_conf:  os.join_path(dir, 'colors-hyprlock.conf')
 		alacritty_toml: os.join_path(config_home, 'alacritty', 'hornero-colors.toml')
 		ghostty_theme:  os.join_path(config_home, 'ghostty', 'themes', 'Hornero Dynamic')
+		witty_theme:    os.join_path(config_home, 'witty', 'themes', 'Hornero Dynamic')
 		btop_theme:     os.join_path(config_home, 'btop', 'themes', 'Hornero Dynamic.theme')
 		cava_theme:     os.join_path(config_home, 'cava', 'themes', 'Hornero Dynamic')
 		mango_conf:     os.join_path(config_home, 'mango', 'hornero-colors.conf')
@@ -701,6 +709,7 @@ pub fn write_signal_outputs(t SignalTheme) !SignalOutputs {
 		[out.hyprlock_conf, render_signal_hyprlock_conf(t)],
 		[out.alacritty_toml, render_signal_alacritty(t)],
 		[out.ghostty_theme, render_signal_ghostty(t)],
+		[out.witty_theme, render_signal_witty(t)],
 		[out.btop_theme, render_signal_btop(t)],
 		[out.cava_theme, render_signal_cava(t)],
 		[out.mango_conf, render_signal_mango(t)],
@@ -739,6 +748,7 @@ pub fn signal_output_preview() []string {
 		'would write ${out.hyprlock_conf}',
 		'would write ${out.alacritty_toml}',
 		'would write ${out.ghostty_theme}',
+		'would write ${out.witty_theme}',
 		'would write ${out.btop_theme}',
 		'would write ${out.cava_theme}',
 		'would write ${out.mango_conf} (compositor: ${out.compositor})',

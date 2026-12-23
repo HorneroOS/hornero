@@ -546,6 +546,11 @@ fn plan_chromatic_outputs(g Generated) !([]PlannedWrite, []string) {
 			optional: true
 		},
 		PlannedWrite{
+			path:     out.witty_theme
+			content:  render_signal_witty(t)
+			optional: true
+		},
+		PlannedWrite{
 			path:     out.btop_theme
 			content:  render_signal_btop(t)
 			optional: true

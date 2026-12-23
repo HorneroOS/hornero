@@ -40,6 +40,16 @@ def test_canonical_catalog_invariants():
     assert chatgpt["recommended_source"] == "vendor_repo"
     assert chatgpt["sources"][0]["provenance"] == "vendor_official"
 
+    witty = apps["witty"]
+    assert witty["status"] == "pending_verification"
+    assert witty["recommended_source"] == "aur"
+    assert witty["homepage"].startswith("https://")
+    assert witty["repository"].startswith("https://")
+    witty_aur = [s for s in witty["sources"] if s["backend"] == "aur"]
+    assert witty_aur and witty_aur[0]["provenance"] == "community_package"
+    assert witty_aur[0]["package_id"] == "witty-bin"
+    assert witty_aur[0]["verified"] is False
+
     epic = apps["epic-games-launcher"]
     assert epic["is_open_source"] is False
     assert epic["requires_account"] is True

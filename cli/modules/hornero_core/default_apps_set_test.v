@@ -314,3 +314,34 @@ fn test_default_terminal_set_refuses_stale_temp_file() {
 	os.rmdir_all(root) or {}
 	default_apps_set_test_restore_env(saved)
 }
+
+fn test_default_terminal_set_supports_witty() {
+	saved := default_apps_set_test_save_env(['HOME', 'XDG_CONFIG_HOME', 'PATH'])
+	root := '/tmp/hx-terminal-default-witty-test'
+	bin_dir := '${root}/bin'
+	config_dir := '${root}/config/xfce4'
+	os.rmdir_all(root) or {}
+	os.mkdir_all(bin_dir) or { assert false }
+	os.mkdir_all(config_dir) or { assert false }
+	os.mkdir_all('${root}/config/hornero') or { assert false }
+	os.write_file('${bin_dir}/witty', '#!/bin/sh\nexit 0\n') or { assert false }
+	os.chmod('${bin_dir}/witty', 0o755) or { assert false }
+	os.write_file('${config_dir}/helpers.rc', 'TerminalEmulator=kitty\n') or { assert false }
+	os.write_file('${root}/config/xdg-terminals.list', 'kitty.desktop\n') or { assert false }
+	os.write_file('${root}/config/hornero/shell.json', '{"general":{"apps":{"terminal":["kitty"]}}}') or {
+		assert false
+	}
+	os.setenv('XDG_CONFIG_HOME', '${root}/config', true)
+	os.setenv('PATH', bin_dir, true)
+	r := default_apps_set_report(DefaultAppsSetOptions{
+		mime: 'terminal'
+		app:  'witty'
+		yes:  true
+	})
+	assert r.ok
+	assert (os.read_file('${config_dir}/helpers.rc') or { '' }).contains('TerminalEmulator=witty')
+	assert (os.read_file('${root}/config/xdg-terminals.list') or { '' }) == 'com.witty_terminal.witty.desktop\nkitty.desktop\n'
+	assert (os.read_file('${root}/config/hornero/shell.json') or { '' }).contains('"terminal":["witty"]')
+	os.rmdir_all(root) or {}
+	default_apps_set_test_restore_env(saved)
+}

@@ -15,7 +15,7 @@ fn terminal_doctor_checks(installed []string, selected string) []DoctorCheck {
 		detail: if available.len > 0 {
 			'available: ${available.join(', ')}'
 		} else {
-			'none of the supported terminals are installed (kitty, alacritty, ghostty)'
+			'none of the supported terminals are installed (kitty, alacritty, ghostty, witty)'
 		}
 	}
 	choice := if selected.len == 0 { 'kitty' } else { selected }

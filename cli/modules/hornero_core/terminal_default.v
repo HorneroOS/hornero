@@ -3,13 +3,14 @@ module hornero_core
 import os
 import x.json2
 
-const supported_terminal_defaults = [3]string['kitty', 'alacritty', 'ghostty']
+const supported_terminal_defaults = [4]string['kitty', 'alacritty', 'ghostty', 'witty']
 
 fn terminal_desktop_id(app string) string {
 	return match app {
 		'kitty' { 'kitty.desktop' }
 		'alacritty' { 'Alacritty.desktop' }
 		'ghostty' { 'com.mitchellh.ghostty.desktop' }
+		'witty' { 'com.witty_terminal.witty.desktop' }
 		else { '' }
 	}
 }
@@ -165,7 +166,7 @@ fn terminal_stale_temp(path string) string {
 // XDG-aware/Exo-based application launches use the same terminal.
 fn default_terminal_set_report(app string, dry_run bool, yes bool) CommandResult {
 	if app !in supported_terminal_defaults {
-		return fail_result('config default-apps set', 'unsupported terminal: ${app} (choose kitty, alacritty, or ghostty).\nExample: horneroctl config default-apps set terminal ghostty --dry-run')
+		return fail_result('config default-apps set', 'unsupported terminal: ${app} (choose kitty, alacritty, ghostty, or witty).\nExample: horneroctl config default-apps set terminal ghostty --dry-run')
 	}
 	if !yes && !dry_run {
 		return fail_result('config default-apps set', 'refusing to change the default terminal without --yes (preview with --dry-run).\nExample: horneroctl config default-apps set terminal ghostty --dry-run')

@@ -160,6 +160,7 @@ fn default_reload() {
 	pk := resolve_pkill_bin()
 	strict_exec(pk, ['-SIGUSR1', '-x', 'kitty'], false)
 	reload_ghostty_theme()
+	reload_witty_theme()
 }
 
 pub fn default_appearance_backends() AppearanceBackends {
@@ -185,6 +186,11 @@ fn reload_ghostty_theme() {
 		}
 	}
 	_ = strict_exec(resolve_pkill_bin(), ['-USR2', '-x', 'ghostty'], false)
+}
+
+// reload_witty_theme asks a running Witty instance to reload its named theme via SIGUSR2.
+fn reload_witty_theme() {
+	_ = strict_exec(resolve_pkill_bin(), ['-USR2', '-x', 'witty'], false)
 }
 
 // read_pack_map reads one theme pack's theme.json canonical-first.

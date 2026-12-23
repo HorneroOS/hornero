@@ -260,6 +260,8 @@ fn test_terminal_outputs_use_terminal_palette() {
 	ghostty := render_signal_ghostty(t)
 	assert ghostty.contains('palette = 0=${t.terminal[0]}')
 	assert ghostty.contains('cursor-color = ${t.role('signal')}')
+	witty := render_signal_witty(t)
+	assert witty == ghostty
 }
 
 fn test_migrate_theme_id_maps_retired_ids_once() {
@@ -340,7 +342,8 @@ fn test_theme_apply_writes_scheme_and_outputs() {
 	assert out.btop_theme == '${sg_root}/config/btop/themes/Hornero Dynamic.theme'
 	assert (os.read_file(out.hyprland_lua) or { '' }).contains('rgba(864700ee)')
 	assert (os.read_file(out.hyprlock_conf) or { '' }).contains('$' + 'hs_ground = rgba(e8edf4ff)')
-	for path in [out.alacritty_toml, out.ghostty_theme, out.btop_theme, out.cava_theme] {
+	for path in [out.alacritty_toml, out.ghostty_theme, out.witty_theme, out.btop_theme,
+		out.cava_theme] {
 		assert os.is_file(path), path
 	}
 	st := json2.decode[map[string]json2.Any](os.read_file(scheme_state_file()) or { '' }) or {

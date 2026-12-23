@@ -400,6 +400,14 @@ fn companion_app_catalog() []CompanionCatalogEntry {
 			aliases:       ['ghostty']
 			category:      'dev'
 		},
+		CompanionCatalogEntry{
+			id:            'witty'
+			name:          'Witty'
+			exec:          ['witty']
+			process_match: 'witty'
+			aliases:       ['witty']
+			category:      'dev'
+		},
 	]
 }
 

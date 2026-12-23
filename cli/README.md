@@ -94,7 +94,7 @@ registered Control Center destination over Shell IPC. The Shell registry is
 the source of truth for pane IDs; when the Shell is not running, the command
 returns a clear error instead of launching a differently owned GUI.
 
-`horneroctl config default-apps set terminal <kitty|alacritty|ghostty> --yes`
+`horneroctl config default-apps set terminal <kitty|alacritty|ghostty|witty> --yes`
 keeps the Exo terminal helper and the generic `xdg-terminals.list` preference
 in sync, removing a fallback exclusion for the selected terminal. The latter
 is consumed by the optional `xdg-terminal-exec` package;
@@ -159,7 +159,7 @@ synthesis; setting a wallpaper never changes a colour.
   `colors-hyprland.lua` (active border = `signal`, inactive = `rule`,
   locked groups = `cue`) and `colors-hyprlock.conf` (hyprlang `$hs_*`
   variables only) under `$XDG_CACHE_HOME/hornero/smart-colors/`, the
-  Alacritty, Ghostty, btop and Cava "Hornero Dynamic" colours, the kitty
+  Alacritty, Ghostty, Witty, btop and Cava "Hornero Dynamic" colours, the kitty
   `include <id>.conf` swap, the selection in the appearance state and
   `shell.json`, and the pack's GTK theme and libadwaita recolour.
 - `appearance theme set <hornero-signal-night|hornero-signal-day|hornero-signal-contrast>`
