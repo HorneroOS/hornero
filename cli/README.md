@@ -94,7 +94,7 @@ registered Control Center destination over Shell IPC. The Shell registry is
 the source of truth for pane IDs; when the Shell is not running, the command
 returns a clear error instead of launching a differently owned GUI.
 
-`horneroctl config default-apps set terminal <kitty|alacritty|ghostty|witty> --yes`
+`horneroctl config default-apps set terminal <witty|kitty|alacritty|ghostty> --yes`
 keeps the Exo terminal helper and the generic `xdg-terminals.list` preference
 in sync, removing a fallback exclusion for the selected terminal. The latter
 is consumed by the optional `xdg-terminal-exec` package;

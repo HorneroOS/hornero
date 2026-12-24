@@ -183,7 +183,7 @@ pub fn tui_app_add(spec TuiAppSpec) !DesktopAppEntry {
 	terminal := if spec.terminal.trim_space().len > 0 {
 		spec.terminal.trim_space()
 	} else {
-		'kitty'
+		'witty'
 	}
 	validate_desktop_field('terminal', terminal)!
 	cats := if spec.categories.trim_space().len > 0 {

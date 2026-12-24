@@ -30,7 +30,7 @@ packageSets:
       - polkit-gnome
       - quickshell
       - exo
-      - kitty
+      - witty-bin
       - thunar
       - networkmanager
       - xdg-desktop-portal

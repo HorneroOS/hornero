@@ -19853,8 +19853,8 @@
       "aliases": [],
       "summary": "Fast GPU-accelerated terminal emulator written in V",
       "summary_es": "Emulador de terminal rápido acelerado por GPU escrito en V",
-      "description": "Cross-platform GPU-accelerated terminal emulator written in V with SIMD VT parsing, Ghostty-compatible config and themes, and Kitty graphics protocol support.",
-      "description_es": "Emulador de terminal multiplataforma acelerado por GPU escrito en V con análisis VT SIMD, configuración y temas compatibles con Ghostty y protocolo gráfico de Kitty.",
+      "description": "Default HorneroOS terminal emulator. Independent, cross-platform GPU-accelerated terminal written in V with SIMD VT parsing, Hornero Dynamic themes, and Kitty graphics protocol support.",
+      "description_es": "Emulador de terminal predeterminado de HorneroOS. Terminal independiente multiplataforma acelerada por GPU escrita en V con análisis VT SIMD, temas Hornero Dynamic y protocolo gráfico de Kitty.",
       "category": "development",
       "tags": [
         "terminal",
@@ -19864,10 +19864,10 @@
       ],
       "collections": [],
       "profiles": [],
-      "featured": false,
-      "priority": 60,
+      "featured": true,
+      "priority": 90,
       "publisher": "Witty Terminal",
-      "homepage": "https://witty-terminal.github.io/witty/",
+      "homepage": "https://witty-terminal.github.io/",
       "repository": "https://github.com/witty-terminal/witty",
       "support_url": "https://github.com/witty-terminal/witty/issues",
       "icon": "com.witty_terminal.witty",
@@ -20161,8 +20161,8 @@
       "aliases": [],
       "summary": "Fast featureful GPU-based terminal emulator",
       "summary_es": "Emulador de terminal rápido y extensible acelerado por GPU",
-      "description": "HorneroOS default terminal emulator with native Wayland graphics protocol, splits, tabs, and remote control.",
-      "description_es": "Emulador de terminal predeterminado de HorneroOS con protocolo gráfico Wayland, pestañas y divisiones.",
+      "description": "GPU-accelerated terminal emulator with native Wayland graphics protocol, splits, tabs, and remote control.",
+      "description_es": "Emulador de terminal acelerado por GPU con protocolo gráfico Wayland, pestañas y divisiones.",
       "category": "development",
       "tags": [
         "terminal",
@@ -20205,8 +20205,8 @@
           "update_mechanism": "pacman -Syu",
           "scope": "system",
           "sandboxed": false,
-          "recommended_reason": "Official Arch extra package and default HorneroOS Desktop terminal.",
-          "recommended_reason_es": "Paquete oficial en Arch extra y terminal predeterminada de HorneroOS Desktop."
+          "recommended_reason": "Official Arch extra package and supported optional HorneroOS terminal.",
+          "recommended_reason_es": "Paquete oficial en Arch extra y terminal opcional soportada en HorneroOS."
         }
       ],
       "permissions_note": "Native Arch package; runs unsandboxed with system permissions.",

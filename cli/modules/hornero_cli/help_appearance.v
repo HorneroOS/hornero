@@ -402,7 +402,7 @@ Examples:
   set <mime> <app> [--dry-run|--yes]
                     Set the default .desktop app for a MIME type
                     via xdg-mime (needs --yes)
-  set terminal <kitty|alacritty|ghostty|witty> [--dry-run|--yes]
+  set terminal <witty|kitty|alacritty|ghostty> [--dry-run|--yes]
                     Set the installed terminal in Exo, XDG, and Shell
 
 List source: handlr MIME associations and installed desktop names;

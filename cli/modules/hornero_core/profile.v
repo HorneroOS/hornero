@@ -377,6 +377,14 @@ fn companion_app_catalog() []CompanionCatalogEntry {
 			category:      'audio'
 		},
 		CompanionCatalogEntry{
+			id:            'witty'
+			name:          'Witty'
+			exec:          ['witty']
+			process_match: 'witty'
+			aliases:       ['witty']
+			category:      'dev'
+		},
+		CompanionCatalogEntry{
 			id:            'kitty'
 			name:          'Kitty'
 			exec:          ['kitty']
@@ -398,14 +406,6 @@ fn companion_app_catalog() []CompanionCatalogEntry {
 			exec:          ['ghostty']
 			process_match: 'ghostty'
 			aliases:       ['ghostty']
-			category:      'dev'
-		},
-		CompanionCatalogEntry{
-			id:            'witty'
-			name:          'Witty'
-			exec:          ['witty']
-			process_match: 'witty'
-			aliases:       ['witty']
 			category:      'dev'
 		},
 	]
