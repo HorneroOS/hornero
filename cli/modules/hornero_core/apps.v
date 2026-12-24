@@ -299,10 +299,14 @@ fn yazi_fix_previews_native() CommandResult {
 	}
 	lines << ''
 	lines << 'Terminal:'
-	if os.getenv('TERM') == 'xterm-kitty' || os.getenv('KITTY_PID').len > 0 {
+	if os.getenv('TERM') == 'xterm-witty' || os.getenv('TERM_PROGRAM') == 'witty' {
+		lines << '  + Running in Witty terminal (native Kitty image protocol)'
+	} else if os.getenv('TERM') == 'xterm-kitty' || os.getenv('KITTY_PID').len > 0 {
 		lines << '  + Running in Kitty terminal (native image protocol)'
+	} else if os.getenv('TERM') == 'xterm-ghostty' || os.getenv('TERM_PROGRAM') == 'ghostty' {
+		lines << '  + Running in Ghostty terminal (native Kitty image protocol)'
 	} else {
-		lines << '  o Not running in Kitty - image previews may be limited'
+		lines << '  o Not running in a Kitty-graphics terminal (Witty/Kitty/Ghostty) - image previews may be limited'
 	}
 	lines << ''
 	lines << 'Preview tools:'
@@ -353,8 +357,8 @@ pub:
 
 fn terminal_file_new_window_report(opts TerminalFileOptions) CommandResult {
 	terminal := default_terminal_id()
-	if terminal !in ['kitty', 'alacritty', 'ghostty', 'witty'] {
-		return fail_result('apps terminal-file --new-window', 'no supported default terminal is configured (expected kitty, alacritty, ghostty, or witty in ~/.config/xfce4/helpers.rc). Set one with `horneroctl config default-apps set terminal <kitty|alacritty|ghostty|witty> --yes`.')
+	if terminal !in ['witty', 'kitty', 'alacritty', 'ghostty'] {
+		return fail_result('apps terminal-file --new-window', 'no supported default terminal is configured (expected witty, kitty, alacritty, or ghostty in ~/.config/xfce4/helpers.rc). Set one with `horneroctl config default-apps set terminal <witty|kitty|alacritty|ghostty> --yes`.')
 	}
 	bin := find_on_path(terminal)
 	if bin.len == 0 && !opts.dry_run {

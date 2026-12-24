@@ -3,7 +3,7 @@ module hornero_core
 import os
 import x.json2
 
-const supported_terminal_defaults = [4]string['kitty', 'alacritty', 'ghostty', 'witty']
+const supported_terminal_defaults = [4]string['witty', 'kitty', 'alacritty', 'ghostty']
 
 fn terminal_desktop_id(app string) string {
 	return match app {
@@ -166,10 +166,10 @@ fn terminal_stale_temp(path string) string {
 // XDG-aware/Exo-based application launches use the same terminal.
 fn default_terminal_set_report(app string, dry_run bool, yes bool) CommandResult {
 	if app !in supported_terminal_defaults {
-		return fail_result('config default-apps set', 'unsupported terminal: ${app} (choose kitty, alacritty, ghostty, or witty).\nExample: horneroctl config default-apps set terminal ghostty --dry-run')
+		return fail_result('config default-apps set', 'unsupported terminal: ${app} (choose witty, kitty, alacritty, or ghostty).\nExample: horneroctl config default-apps set terminal witty --dry-run')
 	}
 	if !yes && !dry_run {
-		return fail_result('config default-apps set', 'refusing to change the default terminal without --yes (preview with --dry-run).\nExample: horneroctl config default-apps set terminal ghostty --dry-run')
+		return fail_result('config default-apps set', 'refusing to change the default terminal without --yes (preview with --dry-run).\nExample: horneroctl config default-apps set terminal witty --dry-run')
 	}
 	exo_path := terminal_helper_path()
 	xdg_path := xdg_terminal_preference_path()
@@ -186,7 +186,7 @@ fn default_terminal_set_report(app string, dry_run bool, yes bool) CommandResult
 		})
 	}
 	if find_on_path(app).len == 0 {
-		return fail_result('config default-apps set', '${app} is not installed or not available on PATH. Install it before selecting it.\nExample: horneroctl config default-apps set terminal ghostty --dry-run')
+		return fail_result('config default-apps set', '${app} is not installed or not available on PATH. Install it before selecting it.\nExample: horneroctl config default-apps set terminal witty --dry-run')
 	}
 	for path in [exo_path, xdg_path, shell_path] {
 		stale := terminal_stale_temp(path)

@@ -15,10 +15,10 @@ fn terminal_doctor_checks(installed []string, selected string) []DoctorCheck {
 		detail: if available.len > 0 {
 			'available: ${available.join(', ')}'
 		} else {
-			'none of the supported terminals are installed (kitty, alacritty, ghostty, witty)'
+			'none of the supported terminals are installed (witty, kitty, alacritty, ghostty)'
 		}
 	}
-	choice := if selected.len == 0 { 'kitty' } else { selected }
+	choice := if selected.len == 0 { 'witty' } else { selected }
 	if choice == 'Invalid shell.json' {
 		checks << DoctorCheck{
 			name:   'shell-terminal'

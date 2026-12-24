@@ -216,18 +216,18 @@ pub fn default_apps_list_report(opts DefaultAppsListOptions) CommandResult {
 	shell_terminal_name := if shell_terminal == 'Invalid shell.json' {
 		'Invalid shell.json'
 	} else if shell_terminal.len == 0 {
-		'Kitty Terminal (factory default)'
+		'Witty (factory default)'
 	} else {
 		default_apps_terminal_name(shell_terminal)
 	}
 	lines << 'Hornero Shell Terminal  ${shell_terminal_name}'
 	data['terminal_shell'] = if shell_terminal.len == 0 {
-		'kitty (factory default)'
+		'witty (factory default)'
 	} else {
 		shell_terminal
 	}
 	data['terminal_shell_id'] = if shell_terminal.len == 0 {
-		'kitty'
+		'witty'
 	} else {
 		shell_terminal
 	}

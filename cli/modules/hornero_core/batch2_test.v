@@ -70,7 +70,7 @@ fn test_default_apps_list_runs_native() {
 	assert r.message.contains('XDG Terminal Preference  Kitty Terminal')
 	assert r.data['terminal_shell'] == 'kitty'
 	assert r.data['terminal_shell_id'] == 'kitty'
-	assert r.data['terminals_available'] == 'kitty,ghostty,witty'
+	assert r.data['terminals_available'] == 'witty,kitty,ghostty'
 	assert r.message.contains('Hornero Shell Terminal  Kitty Terminal')
 	assert r.data['web-browser'] == 'hx-test-fake-12345.desktop'
 	b2_write('${b2_root}/config/xfce4/helpers.rc', 'TerminalEmulator=ghostty\n')
@@ -111,7 +111,7 @@ fn test_default_apps_list_reports_terminal_when_handlr_is_missing() {
 	assert r.command == 'config default-apps list'
 	assert r.ok
 	assert r.message.contains('Unavailable (handlr not found)')
-	assert r.data['terminal_shell_id'] == 'kitty'
+	assert r.data['terminal_shell_id'] == 'witty'
 	assert r.data['terminals_available'] == ''
 	b2_restore_resolution(old_home, old_path)
 }
