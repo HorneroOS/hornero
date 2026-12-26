@@ -309,13 +309,21 @@ fn test_appearance_sync_reloads_witty_and_doctor_checks_witty_theme() {
 		os.chmod(witty_stub, 0o755) or { panic(err) }
 
 		old_path := os.getenv('PATH')
+		fonts_dir := os.join_path(tmp, 'fonts')
+		os.mkdir_all(fonts_dir) or { panic(err) }
+		for font_file in ['IBMPlexSans-Regular.ttf', 'IBMPlexMono-Regular.ttf',
+			'IBMPlexSansCondensed-Regular.ttf'] {
+			os.write_file(os.join_path(fonts_dir, font_file), 'stub') or { panic(err) }
+		}
 		os.setenv('PATH', bin, true)
 		os.setenv('HORNERO_TEST_PKILL_LOG', pkill_log, true)
 		os.setenv('HORNERO_WITTY_BIN', witty_stub, true)
+		os.setenv('HORNERO_FONT_DIRS', fonts_dir, true)
 		defer {
 			os.setenv('PATH', old_path, true)
 			os.unsetenv('HORNERO_TEST_PKILL_LOG')
 			os.unsetenv('HORNERO_WITTY_BIN')
+			os.unsetenv('HORNERO_FONT_DIRS')
 		}
 
 		// Sync writes Witty Hornero Dynamic and delivers SIGUSR2 live reload.
