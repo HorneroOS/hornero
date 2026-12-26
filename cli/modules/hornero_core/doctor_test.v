@@ -217,3 +217,82 @@ fn test_run_doctor_niri_session_has_no_hyprland_warnings() {
 	assert 'hyprland-session' !in names
 	assert 'hyprland-ctl' !in names
 }
+
+fn test_witty_doctor_checks_validate_config_desktop_entry_and_theme_freshness() {
+	root := os.join_path(os.temp_dir(), 'hornero_witty_doctor_${os.getpid()}')
+	os.rmdir_all(root) or {}
+	cfg_home := os.join_path(root, 'config')
+	witty_dir := os.join_path(cfg_home, 'witty')
+	themes_dir := os.join_path(witty_dir, 'themes')
+	apps_dir := os.join_path(root, 'applications')
+	bin_dir := os.join_path(root, 'bin')
+	for d in [themes_dir, apps_dir, bin_dir] {
+		os.mkdir_all(d) or { assert false }
+	}
+	defer {
+		os.rmdir_all(root) or {}
+	}
+
+	// Stub witty validator: fails when config contains "bad-key".
+	witty_stub := os.join_path(bin_dir, 'witty')
+	os.write_file(witty_stub, r'#!/bin/sh
+for arg in "$@"; do
+  case "$arg" in
+    --config-file=*)
+      f="${arg#--config-file=}"
+      if grep -q "bad-key" "$f"; then
+        echo "$f:1:bad-key: unknown field" >&2
+        exit 1
+      fi
+      exit 0
+      ;;
+  esac
+done
+exit 0
+') or {
+		assert false
+	}
+	os.chmod(witty_stub, 0o755) or { assert false }
+
+	live := SignalTheme{
+		id:      'hornero-signal-night'
+		mode:    'dark'
+		palette: {
+			'base': '#141B24'
+			'ink':  '#E6EBF1'
+		}
+	}
+
+	// 1. Healthy config, desktop entry, and fresh theme pass with zero warnings.
+	os.write_file(os.join_path(witty_dir, 'config.witty'), 'theme = Hornero Dynamic\nfont-size = 12.0\n') or {
+		assert false
+	}
+	os.write_file(os.join_path(themes_dir, 'Hornero Dynamic'), 'background = #141B24\nforeground = #E6EBF1\n') or {
+		assert false
+	}
+	os.write_file(os.join_path(apps_dir, 'com.witty_terminal.witty.desktop'), '[Desktop Entry]\nName=Witty\nStartupWMClass=com.witty_terminal.witty\n') or {
+		assert false
+	}
+	healthy := witty_doctor_checks(witty_stub, cfg_home, [apps_dir], live)
+	assert healthy.len == 3
+	for c in healthy {
+		assert c.ok && !c.warn, 'expected clean pass for ${c.name}: ${c.detail}'
+	}
+
+	// 2. Invalid config fails witty-config, stale theme warns witty-theme, missing desktop entry warns witty-desktop-entry.
+	os.write_file(os.join_path(witty_dir, 'config.witty'), 'bad-key = 1\n') or { assert false }
+	os.write_file(os.join_path(themes_dir, 'Hornero Dynamic'), 'background = #FFFFFF\nforeground = #000000\n') or {
+		assert false
+	}
+	degraded := witty_doctor_checks(witty_stub, cfg_home, [os.join_path(root, 'empty-apps')],
+		live)
+	assert degraded.len == 3
+	assert degraded[0].name == 'witty-config' && !degraded[0].ok
+	assert degraded[0].detail.contains('bad-key')
+	assert degraded[1].name == 'witty-desktop-entry' && degraded[1].ok && degraded[1].warn
+	assert degraded[2].name == 'witty-theme' && degraded[2].ok && degraded[2].warn
+	assert degraded[2].detail.contains('stale')
+
+	// 3. When witty is not installed, no checks are emitted.
+	assert witty_doctor_checks('', cfg_home, [apps_dir], live).len == 0
+}
