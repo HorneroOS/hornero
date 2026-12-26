@@ -716,6 +716,7 @@ pub fn appearance_sync_native(dry_run bool) CommandResult {
 	}
 	persist_state_theme(theme.id) or { return fail_result('appearance sync', err.msg()) }
 	qt_sync_all(false)
+	default_reload()
 	mut msg := 'appearance synced from ${theme.id} (${outputs.scheme})'
 	if migration.changes.len > 0 {
 		msg += '\nmigrated: ' + migration.changes.join('; ')
@@ -848,6 +849,22 @@ pub fn appearance_doctor_native() CommandResult {
 		lines << '${os.file_name(path)} : ${size} bytes'
 		if size == 0 {
 			fails << '${path} missing or empty'
+		}
+	}
+	witty_size := if os.is_file(outputs.witty_theme) {
+		os.file_size(outputs.witty_theme)
+	} else {
+		u64(0)
+	}
+	lines << 'witty.theme    : ${witty_size} bytes (${outputs.witty_theme})'
+	if resolve_witty_bin().len > 0 || os.is_dir(os.dir(os.dir(outputs.witty_theme))) {
+		if witty_size == 0 {
+			warns << 'Witty Hornero Dynamic theme missing or empty (${outputs.witty_theme}); run: horneroctl appearance sync --yes'
+		} else if live := read_signal_scheme() {
+			witty_raw := os.read_file(outputs.witty_theme) or { '' }
+			if !witty_theme_matches_scheme(witty_raw, live) {
+				warns << 'Witty Hornero Dynamic theme is stale relative to ${live.id}; run: horneroctl appearance sync --yes'
+			}
 		}
 	}
 	pointer_val := read_wallpaper_pointer()

@@ -412,3 +412,11 @@ fn test_profile_launch_apps_dry_run_and_portable_export_import() {
 	assert os.is_file('${root}/profiles/lesson-clone/profile.json')
 	assert os.is_file('${root}/profiles/lesson-clone/pipewire/pipewire.conf.d/70-hornero-routing-browser-backing.conf')
 }
+
+fn test_profile_companion_catalog_matches_witty_reverse_dns_alias() {
+	catalog := companion_app_catalog()
+	witty := catalog.filter(it.id == 'witty')
+	assert witty.len == 1
+	assert 'witty' in witty[0].aliases
+	assert 'com.witty_terminal.witty' in witty[0].aliases
+}

@@ -292,3 +292,49 @@ fn test_render_curated_templates_applies_signal_palette_and_survives_release() {
 	})
 	os.rmdir_all(tmp) or {}
 }
+
+fn test_appearance_sync_reloads_witty_and_doctor_checks_witty_theme() {
+	tmp := os.join_path(os.temp_dir(), 'hornero-sync-witty-reload')
+	os.rmdir_all(tmp) or {}
+	with_apply_xdg(tmp, fn [tmp] () {
+		bin := os.join_path(tmp, 'bin')
+		os.mkdir_all(bin) or { panic(err) }
+		pkill_log := os.join_path(tmp, 'pkill.log')
+		witty_stub := os.join_path(bin, 'witty')
+		os.write_file(os.join_path(bin, 'pkill'), '#!/bin/sh\nprintf "%s\\n" "$*" >> "$HORNERO_TEST_PKILL_LOG"\n') or {
+			panic(err)
+		}
+		os.write_file(witty_stub, '#!/bin/sh\nexit 0\n') or { panic(err) }
+		os.chmod(os.join_path(bin, 'pkill'), 0o755) or { panic(err) }
+		os.chmod(witty_stub, 0o755) or { panic(err) }
+
+		old_path := os.getenv('PATH')
+		os.setenv('PATH', bin, true)
+		os.setenv('HORNERO_TEST_PKILL_LOG', pkill_log, true)
+		os.setenv('HORNERO_WITTY_BIN', witty_stub, true)
+		defer {
+			os.setenv('PATH', old_path, true)
+			os.unsetenv('HORNERO_TEST_PKILL_LOG')
+			os.unsetenv('HORNERO_WITTY_BIN')
+		}
+
+		// Sync writes Witty Hornero Dynamic and delivers SIGUSR2 live reload.
+		sync_rep := appearance_sync_native(false)
+		assert sync_rep.ok, sync_rep.message
+		witty_theme := os.join_path(tmp, 'config', 'witty', 'themes', 'Hornero Dynamic')
+		assert os.is_file(witty_theme)
+		pkill_calls := os.read_file(pkill_log) or { '' }
+		assert pkill_calls.contains('-USR2 -x witty'), 'expected SIGUSR2 reload for witty, got: ${pkill_calls}'
+
+		// Fresh Witty theme produces no stale warning in appearance doctor.
+		doc_fresh := appearance_doctor_native()
+		assert doc_fresh.ok, doc_fresh.message
+		assert !doc_fresh.message.contains('Witty Hornero Dynamic theme is stale')
+
+		// Tampering with Witty theme triggers a stale warning.
+		os.write_file(witty_theme, 'background = #000000\nforeground = #FFFFFF\n') or { panic(err) }
+		doc_stale := appearance_doctor_native()
+		assert doc_stale.message.contains('Witty Hornero Dynamic theme is stale')
+	})
+	os.rmdir_all(tmp) or {}
+}

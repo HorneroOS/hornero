@@ -42,6 +42,154 @@ fn terminal_doctor_checks(installed []string, selected string) []DoctorCheck {
 	return checks
 }
 
+// resolve_witty_bin locates the Witty terminal binary: HORNERO_WITTY_BIN
+// (explicit override), else PATH lookup.
+pub fn resolve_witty_bin() string {
+	env := os.getenv('HORNERO_WITTY_BIN')
+	if env.len > 0 {
+		return if os.is_executable(env) { env } else { '' }
+	}
+	return find_on_path('witty')
+}
+
+// witty_theme_matches_scheme verifies that a rendered Witty "Hornero Dynamic"
+// theme file matches the active Signal scheme's base background and ink
+// foreground colors (case-insensitive hex).
+pub fn witty_theme_matches_scheme(content string, theme SignalTheme) bool {
+	want_bg := theme.role('base').to_lower()
+	want_fg := theme.role('ink').to_lower()
+	if want_bg.len == 0 || want_fg.len == 0 {
+		return true
+	}
+	mut got_bg := ''
+	mut got_fg := ''
+	for line in content.split_into_lines() {
+		trimmed := line.trim_space()
+		if trimmed.len == 0 || trimmed.starts_with('#') || !trimmed.contains('=') {
+			continue
+		}
+		key := trimmed.all_before('=').trim_space().to_lower()
+		val := trimmed.all_after('=').trim_space().to_lower()
+		if key == 'background' {
+			got_bg = val
+		} else if key == 'foreground' {
+			got_fg = val
+		}
+	}
+	return got_bg == want_bg && got_fg == want_fg
+}
+
+fn validate_witty_config_file(witty_bin string, config_home string, cfg_path string) (bool, string) {
+	mut env := os.environ()
+	env['XDG_CONFIG_HOME'] = config_home
+	mut proc := os.new_process(witty_bin)
+	proc.set_args(['+validate-config', '--config-file=${cfg_path}'])
+	proc.set_environment(env)
+	proc.set_redirect_stdio()
+	proc.run()
+	out := proc.stdout_slurp()
+	err_out := proc.stderr_slurp()
+	proc.wait()
+	code := proc.code
+	proc.close()
+	if code == 0 {
+		return true, ''
+	}
+	combined := (out + '\n' + err_out).trim_space()
+	mut details := []string{}
+	for line in combined.split_into_lines() {
+		trimmed := line.trim_space()
+		if trimmed.len == 0 || trimmed.contains('[INFO ]') {
+			continue
+		}
+		details << trimmed
+	}
+	if details.len > 0 {
+		return false, details.join('; ')
+	}
+	return false, 'witty +validate-config exited ${code}'
+}
+
+// witty_doctor_checks runs read-only diagnostics for Witty when installed:
+// config syntax via `witty +validate-config`, desktop entry availability
+// (`com.witty_terminal.witty.desktop`), and `Hornero Dynamic` theme
+// existence/freshness against the live Signal scheme.
+pub fn witty_doctor_checks(witty_bin string, config_home string, app_dirs []string, live ?SignalTheme) []DoctorCheck {
+	if witty_bin.len == 0 {
+		return []DoctorCheck{}
+	}
+	mut checks := []DoctorCheck{}
+	cfg_path := os.join_path(config_home, 'witty', 'config.witty')
+	if !os.is_file(cfg_path) {
+		checks << DoctorCheck{
+			name:   'witty-config'
+			ok:     true
+			warn:   true
+			detail: '${cfg_path} not found; run: horneroctl config materialize --dest ${os.home_dir()} --yes'
+		}
+	} else {
+		valid, msg := validate_witty_config_file(witty_bin, config_home, cfg_path)
+		checks << DoctorCheck{
+			name:   'witty-config'
+			ok:     valid
+			detail: if valid {
+				'${cfg_path} passed witty +validate-config'
+			} else {
+				'${cfg_path} failed validation: ${msg}'
+			}
+		}
+	}
+
+	mut desktop_path := ''
+	for dir in app_dirs {
+		cand := os.join_path(dir, 'com.witty_terminal.witty.desktop')
+		if os.is_file(cand) {
+			desktop_path = cand
+			break
+		}
+	}
+	checks << DoctorCheck{
+		name:   'witty-desktop-entry'
+		ok:     true
+		warn:   desktop_path.len == 0
+		detail: if desktop_path.len > 0 {
+			desktop_path
+		} else {
+			'com.witty_terminal.witty.desktop not found in XDG application directories'
+		}
+	}
+
+	theme_path := os.join_path(config_home, 'witty', 'themes', 'Hornero Dynamic')
+	if !os.is_file(theme_path) || os.file_size(theme_path) == 0 {
+		checks << DoctorCheck{
+			name:   'witty-theme'
+			ok:     true
+			warn:   true
+			detail: '${theme_path} missing or empty; run: horneroctl appearance sync --yes'
+		}
+	} else if t := live {
+		raw := os.read_file(theme_path) or { '' }
+		fresh := witty_theme_matches_scheme(raw, t)
+		checks << DoctorCheck{
+			name:   'witty-theme'
+			ok:     true
+			warn:   !fresh
+			detail: if fresh {
+				'${theme_path} matches live scheme ${t.id}'
+			} else {
+				'${theme_path} is stale relative to live scheme ${t.id}; run: horneroctl appearance sync --yes'
+			}
+		}
+	} else {
+		checks << DoctorCheck{
+			name:   'witty-theme'
+			ok:     true
+			detail: '${theme_path} present'
+		}
+	}
+	return checks
+}
+
 // DoctorCheck is one read-only health probe. doctor never changes anything.
 pub struct DoctorCheck {
 pub:
@@ -132,6 +280,14 @@ pub fn run_doctor() []DoctorCheck {
 		}
 	}
 	checks << terminal_doctor_checks(installed_terminals, shell_terminal_id())
+	mut witty_app_dirs := [os.join_path(xdg_or_home('XDG_DATA_HOME', '.local/share'), 'applications')]
+	for d in system_data_dirs() {
+		witty_app_dirs << os.join_path(d, 'applications')
+	}
+	witty_live := read_signal_scheme() or { SignalTheme{} }
+	witty_scheme_opt := if witty_live.id.len > 0 { ?SignalTheme(witty_live) } else { none }
+	checks << witty_doctor_checks(resolve_witty_bin(), gtk_config_home(), witty_app_dirs,
+		witty_scheme_opt)
 	checks << bin_check('quickshell-cli', 'qs')
 	cfg := shell_config_file(p)
 	if os.is_file(cfg) {

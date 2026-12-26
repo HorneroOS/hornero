@@ -381,7 +381,7 @@ fn companion_app_catalog() []CompanionCatalogEntry {
 			name:          'Witty'
 			exec:          ['witty']
 			process_match: 'witty'
-			aliases:       ['witty']
+			aliases:       ['witty', 'com.witty_terminal.witty']
 			category:      'dev'
 		},
 		CompanionCatalogEntry{
@@ -405,7 +405,7 @@ fn companion_app_catalog() []CompanionCatalogEntry {
 			name:          'Ghostty'
 			exec:          ['ghostty']
 			process_match: 'ghostty'
-			aliases:       ['ghostty']
+			aliases:       ['ghostty', 'com.mitchellh.ghostty']
 			category:      'dev'
 		},
 	]
