@@ -41,14 +41,22 @@ def test_canonical_catalog_invariants():
     assert chatgpt["sources"][0]["provenance"] == "vendor_official"
 
     witty = apps["witty"]
-    assert witty["status"] == "pending_verification"
+    assert witty["status"] == "installable_with_limitations"
+    assert witty["featured"] is True
+    assert witty.get("featured_badge")
+    assert witty["priority"] == 95
     assert witty["recommended_source"] == "aur"
-    assert witty["homepage"].startswith("https://")
+    assert witty["homepage"] == "https://witty-terminal.github.io/"
     assert witty["repository"].startswith("https://")
+    assert witty["last_verified"] == "2026-12-29"
+    assert "pending" not in witty["known_limitations"].lower()
     witty_aur = [s for s in witty["sources"] if s["backend"] == "aur"]
     assert witty_aur and witty_aur[0]["provenance"] == "community_package"
     assert witty_aur[0]["package_id"] == "witty-bin"
-    assert witty_aur[0]["verified"] is False
+    assert witty_aur[0]["verified"] is True
+    assert "witty-terminal/aur-package" in witty_aur[0]["recommended_reason"]
+    assert "witty-terminal/aur-package" in witty_aur[0]["recommended_reason_es"]
+    assert "pending" not in witty_aur[0]["recommended_reason"].lower()
 
     epic = apps["epic-games-launcher"]
     assert epic["is_open_source"] is False
@@ -88,6 +96,13 @@ def test_canonical_catalog_invariants():
         assert "veasel-labs/aur-package" in veasel_aur[0]["recommended_reason"]
         assert "veasel-labs/aur-package" in veasel_aur[0]["recommended_reason_es"]
         assert "Community-maintained" not in veasel_aur[0]["recommended_reason"]
+
+    for cid in ("everyday-essentials", "start-coding", "editors-picks"):
+        assert "witty" in collections[cid]["apps"]
+        assert cid in witty["collections"]
+    for pid in ("everyday-desktop", "software-development"):
+        assert "witty" in profiles[pid]["apps"]
+        assert pid in witty["profiles"]
 
 
 def test_validator_rejects_broken_launcher_managed_and_consent(tmp_path):
