@@ -390,8 +390,7 @@ fn apply_loaded_profile(p WorkspaceProfile, profile_dir string, domains []string
 				} else {
 					rep := run_exec(ExecSpec{
 						prog:        qs
-						args:        ['-c', 'hornero', 'ipc', 'call', 'experience', 'set',
-							p.experience.mode]
+						args:        ['ipc', 'call', 'experience', 'set', p.experience.mode]
 						timeout_sec: 8
 					})
 					if !rep.ok {
@@ -601,7 +600,7 @@ fn apply_loaded_profile(p WorkspaceProfile, profile_dir string, domains []string
 					action := if p.power.idle_inhibitor { 'enable' } else { 'disable' }
 					rep := run_exec(ExecSpec{
 						prog:        qs
-						args:        ['-c', 'hornero', 'ipc', 'call', 'idleInhibitor', action]
+						args:        ['ipc', 'call', 'idleInhibitor', action]
 						timeout_sec: 4
 					})
 					if !rep.ok {

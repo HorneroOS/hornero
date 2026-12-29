@@ -340,3 +340,49 @@ fn test_store_non_tty_pkexec_guard_and_update_preflight() {
 	assert locked.message.contains('preflight refused:')
 	assert locked.message.contains('locked')
 }
+
+fn test_store_gui_passes_target_and_omits_conflicting_config_flag() {
+	root := store_test_setup('gui')
+	saved_bypass := os.getenv('HORNERO_BYPASS_QUICKSHELL')
+	defer {
+		if saved_bypass.len > 0 {
+			os.setenv('HORNERO_BYPASS_QUICKSHELL', saved_bypass, true)
+		} else {
+			os.unsetenv('HORNERO_BYPASS_QUICKSHELL')
+		}
+		store_test_teardown(root)
+	}
+
+	// Empty app_id must default to `discover` and never emit `-c` or `--config`
+	// (Quickshell rejects `-c` when `QS_CONFIG_PATH` is set by `ensure_quickshell_ipc_config`).
+	dry_default := store_gui_result('', true)
+	assert dry_default.ok
+	assert dry_default.data['command_line'].ends_with('ipc call apps open discover')
+	assert !dry_default.data['command_line'].contains(' -c ')
+	assert !dry_default.data['command_line'].contains('--config')
+
+	dry_app := store_gui_result('  firefox  ', true)
+	assert dry_app.ok
+	assert dry_app.data['command_line'].ends_with('ipc call apps open firefox')
+	assert !dry_app.data['command_line'].contains(' -c ')
+	assert !dry_app.data['command_line'].contains('--config')
+
+	// Live execution with mock `qs` verifies exact argv passed to Quickshell.
+	qs_log := os.join_path(root, 'qs.log')
+	mock_qs := os.join_path(root, 'qs')
+	os.write_file(mock_qs, '#!/bin/sh\necho "\$*" >> "${qs_log}"\nexit 0\n') or { assert false }
+	os.chmod(mock_qs, 0o755) or { assert false }
+	os.setenv('HORNERO_QS_BIN', mock_qs, true)
+	os.setenv('HORNERO_BYPASS_QUICKSHELL', '0', true)
+
+	live_default := store_gui_result('', false)
+	assert live_default.ok, live_default.message
+	live_app := store_gui_result('firefox', false)
+	assert live_app.ok, live_app.message
+
+	log_lines := (os.read_file(qs_log) or { '' }).split_into_lines().filter(it.len > 0)
+	assert log_lines == [
+		'ipc call apps open discover',
+		'ipc call apps open firefox',
+	]
+}

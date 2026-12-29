@@ -91,6 +91,7 @@ fn test_store_dispatch_reads_dry_runs_and_yes_gates() {
 	assert dispatch(['horneroctl', '--json', 'store', 'installed']) == 0
 	assert dispatch(['horneroctl', '--json', 'store', 'sources']) == 0
 	assert dispatch(['horneroctl', '--json', 'store', 'doctor']) == 0
+	assert dispatch(['horneroctl', '--json', 'store', 'gui', '--dry-run']) == 0
 	assert dispatch(['horneroctl', '--json', 'store', 'gui', 'firefox', '--dry-run']) == 0
 
 	// Yes gates fail with 1 when omitted

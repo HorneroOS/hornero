@@ -19,7 +19,7 @@ fn read_live_experience() ProfileExperience {
 		if qs.len > 0 {
 			rep := run_exec(ExecSpec{
 				prog:        qs
-				args:        ['-c', 'hornero', 'ipc', 'call', 'experience', 'get']
+				args:        ['ipc', 'call', 'experience', 'get']
 				timeout_sec: 4
 			})
 			if rep.ok && valid_experience_mode(rep.output.trim_space()) {
@@ -132,7 +132,7 @@ fn read_live_power() ProfilePower {
 		if qs.len > 0 {
 			rep := run_exec(ExecSpec{
 				prog:        qs
-				args:        ['-c', 'hornero', 'ipc', 'call', 'idleInhibitor', 'isEnabled']
+				args:        ['ipc', 'call', 'idleInhibitor', 'isEnabled']
 				timeout_sec: 4
 			})
 			if rep.ok {
