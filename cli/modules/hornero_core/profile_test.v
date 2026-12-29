@@ -140,12 +140,16 @@ fi
 	os.write_file(idle_state, 'true\n') or { assert false }
 	os.write_file('${root}/bin/qs', '#!/bin/sh
 echo "\$*" >> "${root}/qs.log"
-if [ "\$5" = "idleInhibitor" ] && [ "\$6" = "isEnabled" ]; then
-  cat "${idle_state}"
-elif [ "\$5" = "idleInhibitor" ] && [ "\$6" = "disable" ]; then
-  echo "false" > "${idle_state}"
-elif [ "\$5" = "idleInhibitor" ] && [ "\$6" = "enable" ]; then
-  echo "true" > "${idle_state}"
+if [ "\$1" = "ipc" ] && [ "\$2" = "call" ]; then
+  if [ "\$3" = "idleInhibitor" ] && [ "\$4" = "isEnabled" ]; then
+    cat "${idle_state}"
+  elif [ "\$3" = "idleInhibitor" ] && [ "\$4" = "disable" ]; then
+    echo "false" > "${idle_state}"
+  elif [ "\$3" = "idleInhibitor" ] && [ "\$4" = "enable" ]; then
+    echo "true" > "${idle_state}"
+  elif [ "\$3" = "experience" ] && [ "\$4" = "get" ]; then
+    echo "studio"
+  fi
 fi
 ') or {
 		assert false
@@ -265,6 +269,12 @@ fn test_profile_capture_auto_baseline_list_show_and_daemon_filter() {
 	assert detail.power.profile == 'performance'
 	assert detail.power.idle_inhibitor
 	assert detail.extensions.enabled == ['example-clock']
+
+	// Verify capture IPC calls do not combine `-c`/`--config` with `QS_CONFIG_PATH`.
+	qs_log := os.read_file('${root}/qs.log') or { '' }
+	assert qs_log.contains('ipc call idleInhibitor isEnabled')
+	assert !qs_log.contains('-c ')
+	assert !qs_log.contains('--config')
 }
 
 fn test_profile_diff_apply_revert_and_delete_protection() {
@@ -339,6 +349,21 @@ fn test_profile_diff_apply_revert_and_delete_protection() {
 	assert (os.read_file('${root}/pp-state.txt') or { '' }).trim_space() == 'performance'
 	assert (os.read_file('${root}/pactl-default-sink.txt') or { '' }).trim_space() == 'alsa_output.usb-focusrite'
 	assert read_active_profile_id() == 'studio-rig'
+
+	// Verify apply IPC calls use `ipc call ...` without `-c`/`--config`.
+	qs_log := os.read_file('${root}/qs.log') or { '' }
+	assert qs_log.contains('ipc call experience set studio')
+	assert qs_log.contains('ipc call idleInhibitor enable')
+	assert !qs_log.contains('-c ')
+	assert !qs_log.contains('--config')
+
+	// Remove experience.json to verify capture falls back to `ipc call experience get` cleanly.
+	os.rm('${root}/state/hornero/experience.json') or {}
+	os.rm('${root}/qs.log') or {}
+	live_exp := read_live_experience()
+	assert live_exp.mode == 'studio'
+	exp_log := os.read_file('${root}/qs.log') or { '' }
+	assert exp_log.trim_space() == 'ipc call experience get'
 
 	// Revert to previous (everyday) removes studio drop-in and restores balanced power & builtin sink.
 	rev := profile_revert_result(ProfileRevertOptions{

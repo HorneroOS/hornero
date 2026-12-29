@@ -310,10 +310,12 @@ pub fn store_queue_run_result(accept_proprietary bool, allow_aur bool, dry_run b
 
 pub fn store_gui_result(app_id string, dry_run bool) CommandResult {
 	cmd := 'store gui'
-	mut args := ['-c', 'hornero', 'ipc', 'call', 'apps', 'open']
-	if app_id.trim_space().len > 0 {
-		args << app_id.trim_space()
-	}
+	// The shell IPC entry requires its target argument (quickshell
+	// validates arity), so an omitted app_id is sent as `discover` —
+	// the default Hornero Apps view. Without this the desktop launcher
+	// (`Exec=horneroctl store gui`) dies with "Too few arguments".
+	target := if app_id.trim_space().len > 0 { app_id.trim_space() } else { 'discover' }
+	args := ['ipc', 'call', 'apps', 'open', target]
 	qs := resolve_store_qs_bin()
 	if os.getenv('HORNERO_BYPASS_QUICKSHELL') == '1' || dry_run {
 		line := command_line(if qs.len > 0 { qs } else { 'qs' }, args)
