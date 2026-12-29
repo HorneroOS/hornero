@@ -43,6 +43,14 @@ Run `horneroctl --help` for the installed command list and
   `--yes` (or `--dry-run` to preview), and `agent launch <id>` returns
   a dry-run proposal only — it never executes an agent and never adds
   an auto-approval flag.
+- `devbox doctor|list|status|create|enter|remove` for declarative,
+  rootless-Podman-backed per-project developer environments labeled with
+  `io.hornero.devbox=true`. `doctor`, `list`, and `status` are strictly
+  read-only; `create` and `remove` default to dry-run proposals unless `--yes`
+  is explicitly passed, reject `--privileged` and host `docker.sock` mounts,
+  and refuse to attach to or remove unlabeled containers. See
+  [`../docs/devbox.md`](../docs/devbox.md) for usage and the rootless
+  container vs. Bubblewrap sandbox security boundary.
 - `plugin new|install|remove|list|validate` for community Shell packages.
   `new` writes a static scaffold to a new path with an explicitly selected MIT
   license template; install/list/remove operate on receipt-owned data, and
