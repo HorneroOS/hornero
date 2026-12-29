@@ -494,7 +494,7 @@ capabilities:
     requires: []
   developer:
     title: Developer profile
-    packages: [base-devel, git, gdb, strace]
+    packages: [base-devel, git, gdb, strace, podman, distrobox]
     services: []
     appliesTo: [desktop, server, agents, studio, gaming]
     defaultByEdition: {desktop: false, server: false, agents: false, studio: false, gaming: false}
@@ -538,6 +538,8 @@ installationProvenance:
   grub-btrfs: {source: arch-extra, sourceUrl: "https://archlinux.org/packages/extra/x86_64/grub-btrfs/", licenses: [GPL-3.0-only], licenseClass: open-source, installMethod: pacman-repository, optional: true, support: supported}
   inotify-tools: {source: arch-extra, sourceUrl: "https://archlinux.org/packages/extra/x86_64/inotify-tools/", licenses: [GPL-2.0-or-later], licenseClass: open-source, installMethod: pacman-repository, optional: true, support: supported}
   strace: {source: arch-extra, sourceUrl: "https://archlinux.org/packages/extra/x86_64/strace/", licenses: [LGPL-2.1-or-later], licenseClass: open-source, installMethod: pacman-repository, optional: true, support: supported}
+  podman: {source: arch-extra, sourceUrl: "https://archlinux.org/packages/extra/x86_64/podman/", licenses: [Apache-2.0], licenseClass: open-source, installMethod: pacman-repository, optional: true, support: supported}
+  distrobox: {source: arch-extra, sourceUrl: "https://archlinux.org/packages/extra/any/distrobox/", licenses: [GPL-3.0-only], licenseClass: open-source, installMethod: pacman-repository, optional: true, support: supported}
 editions:
   desktop:
     title: HorneroOS Desktop

@@ -48,6 +48,7 @@ Commands:
   github        GitHub activity via gh (status, stats, inbox, refresh, export)
   playground    Playground VM diagnostics, profiles, scenarios, and local session control (doctor, profiles, scenarios, status, up, down)
   presenter     Presenter mode & YouTube recording studio (status, start, stop, record, stop-recording, export)
+  devbox        Declarative rootless Podman developer environments (doctor, list, status, create, enter, remove)
   completion    Print shell completions
   help          Show help for a command
 
@@ -79,6 +80,9 @@ pub fn command_help(name string) string {
 		return msg
 	}
 	if msg := agent_command_help(name) {
+		return msg
+	}
+	if msg := devbox_command_help(name) {
 		return msg
 	}
 	match name {
@@ -366,7 +370,7 @@ Examples:
 pub fn bash_completion() string {
 	return '# horneroctl bash completion
 _horneroctl_completions() {
-  local cur cmds="version doctor compositor shell appearance config package update backup power lock hypr displays plugin hardware audio bluetooth completion welcome mode wallpaper capture apps store system assistant studio gaming recovery kernel repo perf security boot agent github profile nest playground presenter help"
+  local cur cmds="version doctor compositor shell appearance config package update backup power lock hypr displays plugin hardware audio bluetooth completion welcome mode wallpaper capture apps store system assistant studio gaming recovery kernel repo perf security boot agent github profile nest playground presenter devbox help"
   cur="\${COMP_WORDS[COMP_CWORD]}"
   if [ \$COMP_CWORD -eq 1 ]; then
     COMPREPLY=(\$(compgen -W "\$cmds" -- "\$cur"))
@@ -380,7 +384,7 @@ pub fn zsh_completion() string {
 	return '#compdef horneroctl
 _horneroctl() {
   local -a cmds
-	cmds=(version doctor compositor shell appearance config package update backup power lock hypr displays plugin hardware audio bluetooth completion welcome mode wallpaper capture apps store system assistant studio gaming recovery kernel repo perf security boot agent github profile nest playground presenter help)
+	cmds=(version doctor compositor shell appearance config package update backup power lock hypr displays plugin hardware audio bluetooth completion welcome mode wallpaper capture apps store system assistant studio gaming recovery kernel repo perf security boot agent github profile nest playground presenter devbox help)
   _describe "command" cmds
 }
 _horneroctl
@@ -426,6 +430,7 @@ complete -c horneroctl -f -n __fish_use_subcommand -a profile -d "Workspace prof
 complete -c horneroctl -f -n __fish_use_subcommand -a nest -d "Data-only desktop composition presets"
 complete -c horneroctl -f -n __fish_use_subcommand -a playground -d "Playground VM diagnostics, profiles, scenarios, and local sessions"
 complete -c horneroctl -f -n __fish_use_subcommand -a presenter -d "Presenter mode and YouTube bundle studio"
+complete -c horneroctl -f -n __fish_use_subcommand -a devbox -d "Declarative rootless Podman developer environments"
 complete -c horneroctl -f -n __fish_use_subcommand -a plugin -d "Plugins"
 complete -c horneroctl -f -n __fish_use_subcommand -a assistant -d "Assistant"
 complete -c horneroctl -f -n __fish_use_subcommand -a bluetooth -d "Bluetooth"

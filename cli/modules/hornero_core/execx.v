@@ -150,3 +150,35 @@ pub fn find_on_path(prog string) string {
 	}
 	return os.find_abs_path_of_executable(prog) or { '' }
 }
+
+// run_interactive_exec attaches directly to the inherited TTY when both stdin
+// and stdout are terminals, and falls back to run_exec in non-interactive or
+// dry-run contexts. Never invokes a shell.
+pub fn run_interactive_exec(spec ExecSpec) ExecReport {
+	line := command_line(spec.prog, spec.args)
+	if spec.dry_run {
+		return ExecReport{
+			command_line: line
+			ok:           true
+			output:       '(dry-run: not executed)'
+			exit_code:    0
+			was_dry_run:  true
+		}
+	}
+	if os.is_atty(0) > 0 && os.is_atty(1) > 0 {
+		mut p := os.new_process(spec.prog)
+		p.set_args(spec.args)
+		p.run()
+		p.wait()
+		code := p.code
+		p.close()
+		return ExecReport{
+			command_line: line
+			ok:           code == 0
+			output:       ''
+			exit_code:    code
+			was_dry_run:  false
+		}
+	}
+	return run_exec(spec)
+}

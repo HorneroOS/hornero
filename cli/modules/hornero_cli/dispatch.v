@@ -24,7 +24,7 @@ const known_commands = ['version', 'doctor', 'compositor', 'shell', 'appearance'
 	'update', 'backup', 'power', 'lock', 'hypr', 'displays', 'plugin', 'hardware', 'audio', 'completion',
 	'welcome', 'mode', 'wallpaper', 'capture', 'apps', 'store', 'system', 'assistant', 'studio',
 	'gaming', 'bluetooth', 'recovery', 'kernel', 'repo', 'perf', 'security', 'boot', 'agent', 'github',
-	'profile', 'nest', 'playground', 'presenter', 'help']
+	'profile', 'nest', 'playground', 'presenter', 'devbox', 'help']
 
 // dispatch is the testable entry point: it returns the process exit code and
 // never calls exit() itself. cmd/agent entry maps the return to exit(code).
@@ -220,6 +220,9 @@ pub fn dispatch(args []string) int {
 		}
 		'presenter' {
 			run_presenter(rest[1..], mode)
+		}
+		'devbox' {
+			run_devbox(rest[1..], mode)
 		}
 		'help' {
 			print_human(root_help())
