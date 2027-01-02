@@ -87,7 +87,7 @@ fn test_gaming_doctor_reports_selection_and_capability_checks() {
 	assert controllers.detail.contains('not Handheld qualification') || controllers.detail.contains('Handheld')
 	selection := checks.filter(it.name == 'gaming-selection')[0]
 	assert selection.ok
-	assert selection.detail.contains('Preview')
+	assert selection.detail.contains('Supported')
 	assert 'gpu-topology' in names
 	topology := checks.filter(it.name == 'gpu-topology')[0]
 	assert topology.ok

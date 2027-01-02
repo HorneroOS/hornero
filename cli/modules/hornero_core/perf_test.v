@@ -150,3 +150,45 @@ fn test_perf_probe_reads_default_perf_profile_fallback_and_emits_slice_and_reboo
 	assert st.data['reboot_required'] == 'true'
 	assert st.data['reboot_reason'].contains('linux-cachyos-eac')
 }
+
+fn test_perf_probe_defaults_to_gaming_on_gaming_edition_when_default_file_absent() {
+	root := os.join_path(os.temp_dir(), 'hornero-perf-edition-fallback-${os.getpid()}')
+	os.mkdir_all(root) or { assert false }
+	saved_state := os.getenv('HORNERO_PERF_STATE_FILE')
+	saved_default := os.getenv('HORNERO_DEFAULT_PERF_PROFILE_FILE')
+	saved_profile := os.getenv('HORNERO_SYSTEM_PROFILE_FILE')
+	defer {
+		if saved_state.len == 0 {
+			os.unsetenv('HORNERO_PERF_STATE_FILE')
+		} else {
+			os.setenv('HORNERO_PERF_STATE_FILE', saved_state, true)
+		}
+		if saved_default.len == 0 {
+			os.unsetenv('HORNERO_DEFAULT_PERF_PROFILE_FILE')
+		} else {
+			os.setenv('HORNERO_DEFAULT_PERF_PROFILE_FILE', saved_default, true)
+		}
+		if saved_profile.len == 0 {
+			os.unsetenv('HORNERO_SYSTEM_PROFILE_FILE')
+		} else {
+			os.setenv('HORNERO_SYSTEM_PROFILE_FILE', saved_profile, true)
+		}
+		os.rmdir_all(root) or {}
+	}
+	os.setenv('HORNERO_PERF_STATE_FILE', os.join_path(root, 'missing-state'), true)
+	os.setenv('HORNERO_DEFAULT_PERF_PROFILE_FILE', os.join_path(root, 'missing-default'), true)
+
+	gaming_prof := os.join_path(root, 'gaming-profile.json')
+	os.write_file(gaming_prof, '{"apiVersion":"hornero.os/v1","kind":"InstalledProfile","sourceRevision":"${'a'.repeat(40)}","profilePackage":"hornero-profile-gaming","edition":{"edition":"gaming","title":"HorneroOS Gaming","role":"gaming-workstation","maturity":"supported","compositor":"hyprland","compositorMaturity":"supported","packageSets":["base","desktop","gaming"]}}') or {
+		assert false
+	}
+	os.setenv('HORNERO_SYSTEM_PROFILE_FILE', gaming_prof, true)
+	assert probe_perf_state().active_profile == 'gaming'
+
+	desktop_prof := os.join_path(root, 'desktop-profile.json')
+	os.write_file(desktop_prof, '{"apiVersion":"hornero.os/v1","kind":"InstalledProfile","sourceRevision":"${'a'.repeat(40)}","profilePackage":"hornero-profile-desktop","edition":{"edition":"desktop","title":"HorneroOS Desktop","role":"desktop","maturity":"supported","compositor":"hyprland","compositorMaturity":"supported","packageSets":["base","desktop"]}}') or {
+		assert false
+	}
+	os.setenv('HORNERO_SYSTEM_PROFILE_FILE', desktop_prof, true)
+	assert probe_perf_state().active_profile == 'balanced'
+}

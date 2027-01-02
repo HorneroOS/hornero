@@ -7,11 +7,15 @@ edition and package-set source of truth is [`../editions/catalogue.yaml`](../edi
 ## Files
 
 - `base.yaml`, `desktop.yaml`, `developer.yaml`, `studio.yaml`, `gaming.yaml` —
-  composition profiles referenced by the current candidate and its
+  graphical composition profiles referenced by the current candidate and its
   corresponding release record.
   `studio.yaml` and `gaming.yaml` extend `desktop` and record release
   composition only; their package composition stays in the edition
   catalogue.
+- `server.yaml`, `agents.yaml` —
+  planned headless composition profiles (`maturity: planned`, `headless: true`)
+  carrying `horneroctl` without graphical shell components; `agents.yaml`
+  extends `server.yaml`.
 
 ## Rules
 

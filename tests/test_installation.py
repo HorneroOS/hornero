@@ -116,8 +116,39 @@ def test_cachyos_eac_kernel_requires_cachyos_provider_and_warns_on_nvidia():
         proprietary_nvidia=True,
     )
     assert plan["requiredProviders"] == ["cachyos", "arch-official"]
+    assert plan["nvidiaModule"] == "linux-cachyos-eac-nvidia-open"
     assert any("linux-cachyos-eac-nvidia-open" in w for w in plan["planWarnings"])
     assert plan["packageProvenance"]["linux-cachyos-eac"]["source"] == "cachyos-eac"
+    assert plan["defaultPerformanceProfile"] == "gaming"
+
+
+def test_cachyos_prebuilt_nvidia_modules_and_multi_kernel_dkms():
+    doc = catalogue()
+    for kernel_id, expected_mod in (
+        ("linux-cachyos", "linux-cachyos-nvidia-open"),
+        ("linux-cachyos-lts", "linux-cachyos-lts-nvidia-open"),
+        ("linux-cachyos-bore", "linux-cachyos-bore-nvidia-open"),
+        ("linux-cachyos-eac", "linux-cachyos-eac-nvidia-open"),
+        ("linux-cachyos-hardened", "nvidia-open-dkms"),
+    ):
+        plan = resolver.resolve_installation(
+            doc,
+            "gaming",
+            kernels=[kernel_id],
+            primary_kernel=kernel_id,
+            proprietary_nvidia=True,
+        )
+        assert plan["nvidiaModule"] == expected_mod, kernel_id
+    dual = resolver.resolve_installation(
+        doc,
+        "gaming",
+        kernels=["linux-cachyos", "linux-lts"],
+        primary_kernel="linux-cachyos",
+        fallback_kernel="linux-lts",
+        proprietary_nvidia=True,
+    )
+    assert dual["nvidiaModule"] == "nvidia-open-dkms"
+    assert any("multiple kernels with NVIDIA" in w for w in dual["planWarnings"])
 
 
 def test_systemd_boot_requires_uefi():

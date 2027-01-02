@@ -209,24 +209,30 @@ fn systemd_unit_is_active(systemctl_bin string, unit string) bool {
 }
 
 pub fn probe_perf_state() PerfProbe {
+	sys_prof := system_profile_result()
+	installed_edition := sys_prof.data['edition']
 	state_path := resolve_perf_state_file()
 	mut active_prof := 'balanced'
-	mut found_user_state := false
+	mut found_profile := false
 	if os.is_file(state_path) {
 		raw := (os.read_file(state_path) or { '' }).trim_space()
 		if raw in perf_profile_ids {
 			active_prof = raw
-			found_user_state = true
+			found_profile = true
 		}
 	}
-	if !found_user_state {
+	if !found_profile {
 		default_path := resolve_default_perf_profile_file()
 		if os.is_file(default_path) {
 			raw := (os.read_file(default_path) or { '' }).trim_space()
 			if raw in perf_profile_ids {
 				active_prof = raw
+				found_profile = true
 			}
 		}
+	}
+	if !found_profile && installed_edition == 'gaming' {
+		active_prof = 'gaming'
 	}
 	sched_ext_dir := os.getenv_opt('HORNERO_SCHED_EXT_DIR') or { '/sys/kernel/sched_ext' }
 	scx_supported := os.is_dir(sched_ext_dir)
@@ -278,7 +284,6 @@ pub fn probe_perf_state() PerfProbe {
 			pkgbase = (os.read_file(pb) or { '' }).trim_space()
 		}
 	}
-	sys_prof := system_profile_result()
 	needs_reboot, reboot_why := reboot_required()
 
 	return PerfProbe{
@@ -293,7 +298,7 @@ pub fn probe_perf_state() PerfProbe {
 		running_pkgbase:      pkgbase
 		active_conflicts:     conflicts
 		active_scx_units:     scx_units
-		installed_edition:    sys_prof.data['edition']
+		installed_edition:    installed_edition
 		reboot_required:      needs_reboot
 		reboot_reason:        reboot_why
 	}

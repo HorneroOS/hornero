@@ -1,0 +1,21 @@
+# Hornero OS edition profile: agents
+
+apiVersion: hornero.os/v1
+kind: EditionProfile
+name: agents
+manifest: hornero-0.3.0
+maturity: planned
+headless: true
+description: >-
+  Headless agent-host release profile (planned). Extends server with rootless
+  Podman/systemd-quadlet workload intent; Agents package composition and
+  workloadModel live only in editions/catalogue.yaml.
+target: vm
+extends: server
+components:
+  - name: horneroctl
+    role: System CLI built from this repository.
+notes: >-
+  Agents remains planned until install, runtime, security, and VM acceptance
+  work is complete. Host Docker socket and secrets in images are forbidden
+  by editions/catalogue.yaml; this profile never ships GUI shell components.

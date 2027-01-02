@@ -29,6 +29,7 @@ fn plugin_comp_test_env(root string) map[string]string {
 	os.setenv('XDG_CACHE_HOME', '${root}/cache', true)
 	os.setenv('XDG_DATA_DIRS', '${root}/sys/share', true)
 	os.setenv('HORNERO_SYSTEM_PROFILE_FILE', '${root}/nonexistent-system-profile.json', true)
+	os.setenv('HORNERO_PLUGINS_CATALOG_PUBKEY', '${root}/nonexistent-plugins-catalog.pub', true)
 	return saved
 }
 
@@ -473,4 +474,55 @@ fn test_catalog_update_capability_escalation_and_rollback_decision() {
 	m2 := rows2[0].as_map()
 	assert !(m2['reauth_required']! as bool)
 	assert m2['user_decision']!.str() == 'disabled'
+}
+
+fn test_headless_editions_reject_gui_plugin_install_and_enable() {
+	root := plugin_comp_test_root('headless-guard')
+	saved := plugin_comp_test_env(root)
+	defer {
+		plugin_comp_test_restore(saved)
+		os.rmdir_all(root) or {}
+	}
+	repo_yaml := os.real_path(os.join_path(os.dir(@FILE), '..', '..', '..', 'editions',
+		'extensions-composition.yaml'))
+	os.setenv('HORNERO_PLUGINS_COMPOSITION_FILE', repo_yaml, true)
+
+	for edition in ['server', 'agents'] {
+		sp_path := '${root}/profile-${edition}.json'
+		os.write_file(sp_path, '{"apiVersion":"hornero.os/v1","kind":"InstalledProfile","sourceRevision":"${'a'.repeat(40)}","profilePackage":"hornero-profile-${edition}","edition":{"edition":"${edition}","title":"HorneroOS ${edition}","role":"server","maturity":"planned","packageSets":["base","${edition}"]}}') or {
+			panic(err)
+		}
+		os.setenv('HORNERO_SYSTEM_PROFILE_FILE', sp_path, true)
+
+		inst := community_plugin_install_report(CommunityPluginOptions{
+			value:   'https://github.com/example/plugin.git'
+			dry_run: true
+		})
+		assert !inst.ok
+		assert inst.data['error'] == 'headless-edition-forbidden'
+		assert inst.message.contains('forbiddenCapabilities')
+
+		local_inst := community_plugin_install_local_report(CommunityPluginOptions{
+			value:   root
+			dry_run: true
+		})
+		assert !local_inst.ok
+		assert local_inst.data['error'] == 'headless-edition-forbidden'
+		assert local_inst.message.contains('forbiddenCapabilities')
+
+		cat_inst := community_plugin_catalog_install_report('hornero-pomodoro', CommunityPluginOptions{
+			dry_run: true
+		})
+		assert !cat_inst.ok
+		assert cat_inst.data['error'] == 'headless-edition-forbidden'
+		assert cat_inst.message.contains('forbiddenCapabilities')
+
+		en := community_plugin_enable_report(CommunityPluginOptions{
+			value: 'hornero-pomodoro'
+			yes:   true
+		})
+		assert !en.ok
+		assert en.data['error'] == 'headless-edition-forbidden'
+		assert en.message.contains('forbiddenCapabilities')
+	}
 }

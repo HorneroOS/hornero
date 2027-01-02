@@ -296,3 +296,49 @@ exit 0
 	// 3. When witty is not installed, no checks are emitted.
 	assert witty_doctor_checks('', cfg_home, [apps_dir], live).len == 0
 }
+
+fn test_doctor_skips_graphical_checks_on_headless_editions() {
+	saved := doctor_test_save_env(['HORNERO_SYSTEM_PROFILE_FILE', 'WAYLAND_DISPLAY', 'NIRI_SOCKET',
+		'HYPRLAND_INSTANCE_SIGNATURE', 'XDG_CURRENT_DESKTOP', 'XDG_CONFIG_HOME', 'XDG_STATE_HOME',
+		'HORNERO_GAMING_SELECTION_FILE', 'HORNERO_STUDIO_SELECTION_FILE'])
+	root := os.join_path(os.temp_dir(), 'hornero_doctor_headless_${os.getpid()}')
+	os.mkdir_all(root) or { assert false }
+	defer {
+		doctor_test_restore_env(saved)
+		os.rmdir_all(root) or {}
+	}
+	os.unsetenv('WAYLAND_DISPLAY')
+	os.unsetenv('NIRI_SOCKET')
+	os.unsetenv('HYPRLAND_INSTANCE_SIGNATURE')
+	os.unsetenv('XDG_CURRENT_DESKTOP')
+	os.setenv('XDG_CONFIG_HOME', os.join_path(root, 'config'), true)
+	os.setenv('XDG_STATE_HOME', os.join_path(root, 'state'), true)
+	os.setenv('HORNERO_GAMING_SELECTION_FILE', os.join_path(root, 'missing-gaming.json'), true)
+	os.setenv('HORNERO_STUDIO_SELECTION_FILE', os.join_path(root, 'missing-studio.json'), true)
+
+	for edition in ['server', 'agents'] {
+		sp_path := os.join_path(root, 'profile-${edition}.json')
+		os.write_file(sp_path, '{"apiVersion":"hornero.os/v1","kind":"InstalledProfile","sourceRevision":"${'a'.repeat(40)}","profilePackage":"hornero-profile-${edition}","edition":{"edition":"${edition}","title":"HorneroOS ${edition}","role":"server","maturity":"planned","packageSets":["base","${edition}"]}}') or {
+			assert false
+		}
+		os.setenv('HORNERO_SYSTEM_PROFILE_FILE', sp_path, true)
+
+		checks := run_doctor()
+		names := checks.map(it.name)
+		assert 'desktop' in names
+		assert 'wayland-session' !in names
+		assert 'compositor-session' !in names
+		assert 'quickshell-cli' !in names
+		desk := checks.filter(it.name == 'desktop')[0]
+		assert desk.ok
+		assert desk.detail.contains('skipped')
+		assert desk.detail.contains('headless edition')
+
+		all_res := doctor_all_result()
+		assert all_res.data['domain.desktop'] == 'skipped'
+		assert all_res.data['domain.store'] == 'skipped'
+		assert all_res.data['domain.bluetooth'] == 'skipped'
+		assert 'domain.recovery' in all_res.data
+		assert all_res.message.contains('headless edition')
+	}
+}

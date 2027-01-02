@@ -380,6 +380,9 @@ pub fn community_plugin_validate_report(opts CommunityPluginOptions) CommandResu
 }
 
 pub fn community_plugin_install_report(opts CommunityPluginOptions) CommandResult {
+	if blocked := community_plugin_check_edition_policy('plugin install', opts.value) {
+		return blocked
+	}
 	if opts.value.len == 0 {
 		return fail_result('plugin install', 'missing HTTPS Git URL.\nExample: horneroctl plugin install https://github.com/example/my-plugin.git --dry-run')
 	}
@@ -558,6 +561,9 @@ fn community_plugin_copy_local_dir(src string, dst string) ! {
 }
 
 pub fn community_plugin_install_local_report(opts CommunityPluginOptions) CommandResult {
+	if blocked := community_plugin_check_edition_policy('plugin install-local', opts.value) {
+		return blocked
+	}
 	if opts.value.len == 0 {
 		return fail_result('plugin install-local', 'missing local package directory.\nExample: horneroctl plugin install-local ./my-plugin --dry-run')
 	}

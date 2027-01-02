@@ -386,3 +386,54 @@ fn test_store_gui_passes_target_and_omits_conflicting_config_flag() {
 		'ipc call apps open firefox',
 	]
 }
+
+fn test_store_policy_read_path_resolution_chain() {
+	root := os.join_path(os.temp_dir(), 'hornero_store_policy_chain_${os.getpid()}')
+	os.rmdir_all(root) or {}
+	defer {
+		os.rmdir_all(root) or {}
+	}
+	cfg_dir := os.join_path(root, 'config')
+	p_env := os.join_path(root, 'env-policy.json')
+	p_user_apps_dir := os.join_path(cfg_dir, 'hornero', 'hornero-apps', 'policy.json')
+	p_user_compat := os.join_path(cfg_dir, 'hornero', 'apps', 'policy.json')
+	p_etc_hornero := os.join_path(root, 'etc', 'hornero', 'hornero-apps', 'policy.json')
+	p_etc_xdg := os.join_path(root, 'etc', 'xdg', 'hornero', 'apps', 'policy.json')
+	p_usr_share := os.join_path(root, 'usr', 'share', 'hornero', 'apps', 'policy.json')
+	sys_defaults := [p_etc_hornero, p_etc_xdg, p_usr_share]
+
+	// Verify exact candidate order matches hornero-config parity chain.
+	cands := store_policy_read_candidates(cfg_dir, '', sys_defaults)
+	assert cands == [p_user_apps_dir, p_user_compat, p_etc_hornero, p_etc_xdg, p_usr_share]
+
+	// 1. Nothing exists -> falls back to default user write path.
+	assert resolve_store_policy_read_path_from('', cfg_dir, '', sys_defaults) == p_user_apps_dir
+
+	// 2. /usr/share/hornero/apps/policy.json selected when lowest tier exists.
+	os.mkdir_all(os.dir(p_usr_share)) or { assert false }
+	os.write_file(p_usr_share, '{"verifiedOnly":true}\n') or { assert false }
+	assert resolve_store_policy_read_path_from('', cfg_dir, '', sys_defaults) == p_usr_share
+
+	// 3. /etc/xdg/hornero/apps/policy.json takes precedence over /usr/share.
+	os.mkdir_all(os.dir(p_etc_xdg)) or { assert false }
+	os.write_file(p_etc_xdg, '{"verifiedOnly":true}\n') or { assert false }
+	assert resolve_store_policy_read_path_from('', cfg_dir, '', sys_defaults) == p_etc_xdg
+
+	// 4. /etc/hornero/hornero-apps/policy.json takes precedence over /etc/xdg.
+	os.mkdir_all(os.dir(p_etc_hornero)) or { assert false }
+	os.write_file(p_etc_hornero, '{"verifiedOnly":true}\n') or { assert false }
+	assert resolve_store_policy_read_path_from('', cfg_dir, '', sys_defaults) == p_etc_hornero
+
+	// 5. ~/.config/hornero/apps/policy.json takes precedence over /etc/*.
+	os.mkdir_all(os.dir(p_user_compat)) or { assert false }
+	os.write_file(p_user_compat, '{"verifiedOnly":true}\n') or { assert false }
+	assert resolve_store_policy_read_path_from('', cfg_dir, '', sys_defaults) == p_user_compat
+
+	// 6. ~/.config/hornero/hornero-apps/policy.json takes precedence over ~/.config/hornero/apps.
+	os.mkdir_all(os.dir(p_user_apps_dir)) or { assert false }
+	os.write_file(p_user_apps_dir, '{"verifiedOnly":true}\n') or { assert false }
+	assert resolve_store_policy_read_path_from('', cfg_dir, '', sys_defaults) == p_user_apps_dir
+
+	// 7. HORNERO_STORE_POLICY_FILE always wins.
+	assert resolve_store_policy_read_path_from(p_env, cfg_dir, '', sys_defaults) == p_env
+}

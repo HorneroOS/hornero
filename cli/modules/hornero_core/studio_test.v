@@ -98,6 +98,8 @@ fn test_studio_artcraft_status_is_truthful_and_opt_in() {
 	defer {
 		studio_unset_file()
 	}
+	assert studio_application_ids.len == 19
+	assert 'graphite' !in studio_application_ids
 	assert 'artcraft-launcher' in studio_application_ids
 	assert 'artcraft-launcher' in studio_opt_in_application_ids
 	result := studio_app_status_result('artcraft-launcher')

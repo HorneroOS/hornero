@@ -1,0 +1,20 @@
+# Hornero OS edition profile: server
+
+apiVersion: hornero.os/v1
+kind: EditionProfile
+name: server
+manifest: hornero-0.3.0
+maturity: planned
+headless: true
+description: >-
+  Headless server release profile (planned). Contains no Wayland compositor,
+  graphical shell, or desktop defaults; Server package composition lives only
+  in editions/catalogue.yaml.
+target: vm
+components:
+  - name: horneroctl
+    role: System CLI built from this repository.
+notes: >-
+  Server remains planned until install, runtime, security, and VM acceptance
+  work is complete. This profile records headless release composition only
+  and never ships GUI shell components.

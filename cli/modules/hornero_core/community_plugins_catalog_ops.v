@@ -6,6 +6,9 @@ import time
 import x.json2
 
 pub fn community_plugin_catalog_install_report(id string, opts CommunityPluginOptions) CommandResult {
+	if blocked := community_plugin_check_edition_policy('plugin catalog install', id) {
+		return blocked
+	}
 	if !community_plugin_valid_id(id) {
 		return plugin_fail('plugin catalog install', 'invalid-id', 'invalid plugin id.\nExample: horneroctl plugin catalog install hornero-pomodoro --dry-run')
 	}

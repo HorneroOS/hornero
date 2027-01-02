@@ -189,6 +189,9 @@ fn test_compositor_detect_result_honest_wlr() {
 	assert res.data['wlr_screencopy'] == 'not-implemented'
 	assert res.data['capabilities'] == 'detection'
 	assert compositor_capabilities(.hyprland).contains('windows')
+	assert compositor_capabilities(.hyprland).contains('screencast')
+	assert compositor_capabilities(.niri).contains('screencast')
+	assert !compositor_capabilities(.sway).contains('screencast')
 	assert compositor_capabilities(.unknown).len == 0
 	if _ := compositor_focus_window_argv(.sway, '1') {
 		assert false, 'sway focus must stay not-implemented'
