@@ -15,9 +15,10 @@ description: >-
   and EAC Linux v2 readiness, hardened PAM lock and wallpaper licensing,
   and compositor IPC parity (hornero-shell 2.2.1-2, hornero-config
   0.14.1-1, horneroctl-bin 1:0.3.1-1, hornero-greeter 1.6.0-1,
-  hornero-greeter-greetd 0.5.0-1, and 37 official plugins). The signed
-  v0.2.0 ISO and Desktop QCOW2 remain the current published images until
-  the v0.3.0 VM ISO build and upload complete.
+  hornero-greeter-greetd 0.5.0-1, and 37 official plugins), together with
+  the GPG-signed Live & Installable ISO (horneroos-0.3.0-x86_64.iso) and
+  preinstalled Desktop QCOW2 VM image
+  (horneroos-0.3.0-desktop-qemu-x86_64.qcow2.zst), published 2026-12-10.
 
 components:
   shell:
@@ -110,7 +111,11 @@ components:
     path: releases/
     status: future
     notes: >-
-      The v0.2.0 signed ISO (horneroos-2026.11-x86_64.iso) and Desktop
-      QCOW2 (horneroos-0.2.0-desktop-qemu-x86_64.qcow2.zst) recorded in
-      releases/v0.2.0.yaml remain current until the v0.3.0 ISO/QCOW2
-      VM build and upload complete.
+      Out-of-band signed release artifacts published 2026-12-10 (Vercel Blob +
+      detached .sig verification files, GPG key
+      FCFBEE43925AB5429362278AE59EAB44AA2498DC).
+      ISO: horneroos-0.3.0-x86_64.iso (3234332672 bytes, SHA-256
+      e080dfbd00b864cfda385cf476e7f58eb3c2aa569e8feff1b39642f30f2c7960).
+      QCOW2: horneroos-0.3.0-desktop-qemu-x86_64.qcow2.zst (1960576614 bytes,
+      SHA-256 4d4341d0a187dd69888bb175f7ef9ff2874f925cd191ee70c1307975b0d553fe).
+      Recorded in releases/v0.3.0.yaml and releases/v0.3.0-checklist.md.
