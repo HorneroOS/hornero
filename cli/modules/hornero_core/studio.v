@@ -40,7 +40,6 @@ pub const studio_application_ids = [
 	'inkscape',
 	'darktable',
 	'rawtherapee',
-	'graphite',
 	'penpot',
 	'scribus',
 	'freecad',

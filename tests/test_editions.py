@@ -212,7 +212,7 @@ def test_studio_provenance_covers_every_studio_package_and_integration():
         assert entry["source"] == "arch-extra"
         assert entry["sourceUrl"].startswith("https://archlinux.org/packages/extra/x86_64/")
         assert entry["licenses"]
-        assert entry["support"] == "planned"
+        assert entry["support"] == "supported"
 
 
 def test_studio_optional_integrations_use_arch_extra_not_aur():
@@ -236,16 +236,23 @@ def test_studio_resolution_exposes_provenance_without_changing_packages():
     assert result["packageProvenance"]["ardour"]["licenses"]
     assert {item["id"] for item in result["optionalIntegrations"]} == {"reaper", "yabridge"}
     desktop = resolver.resolve_edition(catalogue, "desktop")
-    # The base desktop set carries the PipeWire audio stack; its packages
-    # expose provenance like any other catalogued package.
+    # Desktop resolves provenance from desktopProvenance (PipeWire audio
+    # stack + default-on Bluetooth), never from studioProvenance.
     assert set(desktop["packageProvenance"]) == {
+        "bluez",
+        "bluez-utils",
         "pipewire",
         "pipewire-audio",
         "pipewire-alsa",
         "pipewire-pulse",
         "wireplumber",
     }
+    for pkg, entry in desktop["packageProvenance"].items():
+        assert entry["support"] == "supported", pkg
     assert desktop["optionalIntegrations"] == []
+    # Headless editions never inherit studioProvenance or desktopProvenance.
+    assert resolver.resolve_edition(catalogue, "server")["packageProvenance"] == {}
+    assert resolver.resolve_edition(catalogue, "agents")["packageProvenance"] == {}
 
 
 def test_studio_provenance_rejects_missing_and_invalid_metadata():
@@ -354,10 +361,27 @@ def test_studio_composition_includes_rtkit_and_gaming_includes_proton_essentials
     assert studio["packageProvenance"]["rtkit"]["source"] == "arch-extra"
 
     gaming = resolver.resolve_edition(catalogue, "gaming")
-    assert {"protontricks", "lib32-gst-plugins-base"} <= set(gaming["packages"])
+    assert "protontricks" in gaming["packages"]
+    assert "lib32-gst-plugins-base" not in gaming["packages"]
+    assert "lib32-gst-plugins-base" in gaming["optionalPackages"]
     assert gaming["packageProvenance"]["protontricks"]["source"] == "arch-extra"
-    assert gaming["packageProvenance"]["lib32-gst-plugins-base"]["source"] == "aur"
-    assert gaming["packageProvenance"]["lib32-gst-plugins-base"]["installMethod"] == "manual"
+    assert gaming["packageProvenance"]["protontricks"]["support"] == "supported"
+    gst_prov = catalogue["gamingProvenance"]["lib32-gst-plugins-base"]
+    assert gst_prov["source"] == "aur"
+    assert gst_prov["installMethod"] == "manual"
+    assert gst_prov["optional"] is True
+    assert gst_prov["support"] == "planned"
+    # Arch/multilib Gaming provenance entries are supported; AUR/manual remain planned.
+    for pkg, entry in catalogue["gamingProvenance"].items():
+        if entry["source"] == "aur" or entry["installMethod"] == "manual":
+            assert entry["support"] == "planned", pkg
+        else:
+            assert entry["support"] == "supported", pkg
+    # Required gaming package sets must never list an AUR/manual package.
+    bad_gaming = copy.deepcopy(catalogue)
+    bad_gaming["packageSets"]["gaming"]["packages"].append("lib32-gst-plugins-base")
+    bad_gaming["packageSets"]["gaming"]["optionalPackages"] = []
+    assert any("must not be AUR or manual-install" in e for e in resolver.validate_catalogue(bad_gaming))
 
 
 def test_gaming_edition_exposes_performance_profiles_without_new_editions():
@@ -367,6 +391,15 @@ def test_gaming_edition_exposes_performance_profiles_without_new_editions():
     assert gaming["recommendedPerformanceProfiles"] == ["gaming", "competitive-gaming"]
     assert "epic-games-launcher" in catalogue["gamingApplications"]
     assert "fortnite" in catalogue["gamingApplications"]
+    resolved_gaming = resolver.resolve_edition(catalogue, "gaming")
+    assert resolved_gaming["defaultPerformanceProfile"] == "gaming"
+    assert "workloadModel" not in resolved_gaming
+    resolved_agents = resolver.resolve_edition(catalogue, "agents")
+    assert resolved_agents["workloadModel"] == catalogue["editions"]["agents"]["workloadModel"]
+    assert "defaultPerformanceProfile" not in resolved_agents
+    resolved_desktop = resolver.resolve_edition(catalogue, "desktop")
+    assert "defaultPerformanceProfile" not in resolved_desktop
+    assert "workloadModel" not in resolved_desktop
 
 
 def test_desktop_and_hyprland_own_runtime_deps_without_auto_cpufreq():

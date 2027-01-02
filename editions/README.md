@@ -101,8 +101,8 @@ Hornero greeter packages so the selected desktop composition can boot to its
 configured login screen.
 
 The desktop package set includes the providers used by its factory defaults:
-Exo's `exo-open` launcher, Material Symbols and Papirus icons, Qt6ct, and the
-Rubik and Caskaydia Cove font families.
+Exo's `exo-open` launcher, Papirus icons, Qt6ct, and the Caskaydia Cove Nerd
+and IBM Plex font families.
 
 Niri exposes real event-driven compositor state and uses its native screencast
 path through the GNOME portal backend, with GTK providing the fallback and file
@@ -119,17 +119,22 @@ introspection; it does not define or duplicate package composition.
 
 `kernels`, `bootloaders`, and `capabilities` are sibling catalogue maps and
 the only source for installation choices; no installer or CLI duplicates
-their package lists. Kernels are `linux` (the only default), `linux-lts`,
-`linux-zen`, and `linux-hardened`; each auto-adds exactly its matching
-`-headers` package, and a second installed kernel can be named fallback.
-Bootloaders are `grub` (UEFI and legacy BIOS) and `systemd-boot` (UEFI
-only — never offered on BIOS, since it cannot boot there). The resolver
-computes `espRecommendedMiB` as the bootloader base plus a per-kernel
-allowance per additional kernel. Capabilities are composable optional
-entries (packages plus systemd services): `bluetooth` (BlueZ stack and
-`bluetooth.service`, on by default for desktop-derived editions, reusing
+their package lists. Official Arch kernels are `linux` (the only default),
+`linux-lts`, `linux-zen`, and `linux-hardened`; opt-in upstream CachyOS
+kernels (Level 1 repository integration) are `linux-cachyos`,
+`linux-cachyos-lts`, `linux-cachyos-bore`, `linux-cachyos-hardened`, and
+`linux-cachyos-eac` (upstream-signed EAC Linux v2). Each kernel auto-adds
+exactly its matching `-headers` package, and a second installed kernel can be
+named fallback. Bootloaders are `grub` (UEFI and legacy BIOS) and
+`systemd-boot` (UEFI only — never offered on BIOS, since it cannot boot
+there). The resolver computes `espRecommendedMiB` as the bootloader base plus
+a per-kernel allowance per additional kernel. Capabilities are composable
+optional entries (packages plus systemd services): `bluetooth` (BlueZ stack
+and `bluetooth.service`, on by default for desktop-derived editions, reusing
 the `horneroctl hardware bluetooth doctor` contract), `printing`
-(CUPS/SANE), `openssh` (on by default for Server/Agents), and `developer`.
+(CUPS/SANE), `openssh` (on by default for Server/Agents), `snapshots` (Btrfs
+snapshots via `snapper`, `snap-pac`, `grub-btrfs`, and `inotify-tools`, opt-in
+for desktop-derived editions), and `developer`.
 
 Resolve a full installation plan (`schemaVersion: 2`) without installing:
 

@@ -567,6 +567,37 @@ fn detect_installed_edition_for_composition() (string, string) {
 	return 'desktop', 'default'
 }
 
+// is_headless_edition reports whether an edition id is headless (no GUI shell).
+pub fn is_headless_edition(edition string) bool {
+	return edition in ['server', 'agents']
+}
+
+// community_plugin_check_edition_policy rejects GUI plugin install/enable on
+// headless editions (server/agents) per editions/extensions-composition.yaml
+// forbiddenCapabilities.
+fn community_plugin_check_edition_policy(cmd string, plugin_ref string) ?CommandResult {
+	edition, source := detect_installed_edition_for_composition()
+	if source != 'system-profile' {
+		return none
+	}
+	mut is_headless := is_headless_edition(edition)
+	mut forbidden := []string{}
+	if doc, _ := load_extension_composition() {
+		if ed := doc.editions[edition] {
+			is_headless = !ed.graphical
+			forbidden = ed.forbidden_capabilities.clone()
+		}
+	}
+	if !is_headless {
+		return none
+	}
+	if forbidden.len == 0 {
+		forbidden = ['base-graphical', 'quickshell', 'hornero-shell']
+	}
+	target := if plugin_ref.len > 0 { ' "${plugin_ref}"' } else { '' }
+	return plugin_fail(cmd, 'headless-edition-forbidden', 'refusing to ${cmd} GUI plugin${target} on headless edition "${edition}": graphical shell extensions are disallowed by forbiddenCapabilities (${forbidden.join(', ')})')
+}
+
 pub fn community_plugin_composition_report(edition_override string) CommandResult {
 	mut edition := edition_override.trim_space()
 	mut edition_source := 'flag'

@@ -202,6 +202,11 @@ pub fn community_plugin_remove_report(opts CommunityPluginOptions) CommandResult
 fn community_plugin_set_enabled_report(opts CommunityPluginOptions, enable bool) CommandResult {
 	verb := if enable { 'enable' } else { 'disable' }
 	id := opts.value
+	if enable {
+		if blocked := community_plugin_check_edition_policy('plugin enable', id) {
+			return blocked
+		}
+	}
 	if !community_plugin_valid_id(id) {
 		return plugin_fail('plugin ${verb}', 'invalid-id', 'invalid plugin id.\nExample: horneroctl plugin ${verb} example-clock --dry-run')
 	}

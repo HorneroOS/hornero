@@ -110,3 +110,31 @@ def test_gaming_plans_are_hardware_neutral_for_every_specialization():
         assert packages.isdisjoint(VENDOR_DRIVER_PACKAGES), specialization
         assert "vulkan-icd-loader" in packages, specialization
         assert "lib32-vulkan-icd-loader" in packages, specialization
+
+
+def test_aur_and_manual_gaming_apps_are_isolated_from_pacman_packages():
+    catalogue = resolver.load_catalogue()
+    # Specialization selection isolates bottles (multi-launcher) and vkbasalt (advanced-compat).
+    multi = resolver.resolve_gaming_selection(catalogue, ["multi-launcher"])
+    assert "lutris" in multi["packages"]
+    assert "bottles" not in multi["packages"]
+    assert "bottles" not in multi["applications"]
+    assert multi["manualOptInRequired"] == ["bottles"]
+    assert multi["proprietaryOptInRequired"] == ["steam"]
+
+    compat = resolver.resolve_gaming_selection(catalogue, ["advanced-compat"])
+    assert "wine" in compat["packages"]
+    assert "vkbasalt" not in compat["packages"]
+    assert "lib32-vkbasalt" not in compat["packages"]
+    assert "vkbasalt" not in compat["applications"]
+    assert compat["manualOptInRequired"] == ["vkbasalt"]
+
+    # Even explicit application opt-in never leaks AUR/manual packages into pacman packages[].
+    explicit = resolver.resolve_gaming_selection(catalogue, [], ["bottles", "vkbasalt"])
+    assert explicit["applications"] == ["bottles", "vkbasalt"]
+    assert explicit["manualOptInRequired"] == ["bottles", "vkbasalt"]
+    assert not {"bottles", "vkbasalt", "lib32-vkbasalt"} & set(explicit["packages"])
+    assert set(explicit["manualProvenance"]) == {"bottles", "vkbasalt", "lib32-vkbasalt"}
+    for pkg, prov in explicit["manualProvenance"].items():
+        assert prov["source"] == "aur", pkg
+        assert prov["installMethod"] == "manual", pkg

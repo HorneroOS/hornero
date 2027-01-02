@@ -353,17 +353,21 @@ def _validate_gaming_provenance(doc: dict, sets: object) -> list[str]:
     if not isinstance(provenance, dict) or not provenance:
         return ["gamingProvenance must be a non-empty mapping"]
     gaming_packages: list[str] = []
+    gaming_optional_packages: list[str] = []
     if isinstance(sets, dict):
         gaming_set = sets.get("gaming")
-        if isinstance(gaming_set, dict) and isinstance(gaming_set.get("packages"), list):
-            gaming_packages = [p for p in gaming_set["packages"] if isinstance(p, str)]
+        if isinstance(gaming_set, dict):
+            if isinstance(gaming_set.get("packages"), list):
+                gaming_packages = [p for p in gaming_set["packages"] if isinstance(p, str)]
+            if isinstance(gaming_set.get("optionalPackages"), list):
+                gaming_optional_packages = [p for p in gaming_set["optionalPackages"] if isinstance(p, str)]
     applications = doc.get("gamingApplications")
     application_packages: set[str] = set()
     if isinstance(applications, dict):
         for application in applications.values():
             if isinstance(application, dict) and isinstance(application.get("packages"), list):
                 application_packages.update(p for p in application["packages"] if isinstance(p, str))
-    allowed = set(gaming_packages) | application_packages
+    allowed = set(gaming_packages) | set(gaming_optional_packages) | application_packages
     errors: list[str] = []
     for package in gaming_packages:
         if package not in provenance:
@@ -395,6 +399,8 @@ def _validate_gaming_provenance(doc: dict, sets: object) -> list[str]:
             errors.append(f"proprietary gamingProvenance entry '{name}' must be optional and opt-in")
         if entry.get("source") == "aur" and (entry.get("installMethod") != "manual" or entry.get("optional") is not True):
             errors.append(f"AUR gamingProvenance entry '{name}' must be optional with manual install; AUR recipes are never executed")
+        if name in gaming_packages and (entry.get("source") == "aur" or entry.get("installMethod") == "manual"):
+            errors.append(f"required gaming package '{name}' must not be AUR or manual-install; move it to optionalPackages or selectable applications")
         if name in application_packages and name not in gaming_packages and entry.get("optional") is not True:
             errors.append(f"selectable gaming application package '{name}' must be optional in gamingProvenance")
     errors.extend(_validate_gaming_selection_model(doc, provenance, gaming_packages))
@@ -467,6 +473,21 @@ def _gaming_application_is_proprietary(doc: dict, app_id: str) -> bool:
     application = (doc.get("gamingApplications") or {}).get(app_id) or {}
     return any(
         (provenance.get(package) or {}).get("licenseClass") == "proprietary"
+        for package in application.get("packages", [])
+    )
+
+
+def _gaming_application_requires_manual_opt_in(doc: dict, app_id: str) -> bool:
+    """Manual-install / AUR packages are never pacman plan entries.
+
+    They need an explicit application-level selection, and even then the
+    resolver only records the opt-in with full provenance; no consumer
+    executes AUR build recipes on the user's behalf."""
+    provenance = doc.get("gamingProvenance") or {}
+    application = (doc.get("gamingApplications") or {}).get(app_id) or {}
+    return any(
+        (provenance.get(package) or {}).get("installMethod") == "manual"
+        or (provenance.get(package) or {}).get("source") == "aur"
         for package in application.get("packages", [])
     )
 
@@ -777,17 +798,29 @@ def resolve_installation(
     warnings: list[str] = []
     nvidia_module: str | None = None
     if proprietary_nvidia:
-        if set(kernels) == {"linux"}:
-            nvidia_module = "nvidia-open"
-        elif set(kernels) == {"linux-lts"}:
-            nvidia_module = "nvidia-open-lts"
+        primary_nv = (kernel_map[primary_kernel].get("nvidiaModule") or {}) if primary_kernel in kernel_map else {}
+        if "linux-cachyos-eac" in kernels:
+            eac_nv = kernel_map["linux-cachyos-eac"].get("nvidiaModule") or {}
+            nvidia_module = (
+                eac_nv.get("open")
+                or eac_nv.get("proprietary")
+                or eac_nv.get("dkms")
+                or "nvidia-open-dkms"
+            )
+        elif len(kernels) == 1:
+            nvidia_module = (
+                primary_nv.get("open")
+                or primary_nv.get("proprietary")
+                or primary_nv.get("dkms")
+                or "nvidia-open-dkms"
+            )
         else:
-            nvidia_module = "nvidia-open-dkms"
+            nvidia_module = primary_nv.get("dkms") or "nvidia-open-dkms"
         if "linux-hardened" in kernels or "linux-cachyos-hardened" in kernels:
             warnings.append("linux-hardened with the proprietary NVIDIA driver is unsupported upstream and may fail to build or boot; prefer linux or linux-lts, or use the open kernel module at your own risk")
         if "linux-cachyos-eac" in kernels:
-            warnings.append("linux-cachyos-eac requires matching upstream-signed NVIDIA modules (linux-cachyos-eac-nvidia-open) aligned with nvidia-utils; do not re-sign modules with sbctl")
-        if len(kernels) > 1:
+            warnings.append(f"linux-cachyos-eac requires matching upstream-signed NVIDIA modules ({nvidia_module}) aligned with nvidia-utils; do not re-sign modules with sbctl")
+        if len(kernels) > 1 and "linux-cachyos-eac" not in kernels:
             warnings.append(f"multiple kernels with NVIDIA use {nvidia_module} only; never combine per-kernel NVIDIA module packages")
     required_providers = list(dict.fromkeys(
         kernel_map[k].get("provider", "arch-official") for k in ordered_kernels
@@ -798,7 +831,7 @@ def resolve_installation(
         if package in provenance:
             merged_provenance[package] = provenance[package]
     esp = int(loader["espBaseMiB"]) + int(loader["perKernelMiB"]) * (len(kernels) - 1)
-    return {
+    plan = {
         "schemaVersion": 2,
         "edition": edition_name,
         "title": base["title"],
@@ -828,6 +861,11 @@ def resolve_installation(
         "proprietaryOptInRequired": base.get("proprietaryOptInRequired", []),
         "planWarnings": warnings,
     }
+    if "defaultPerformanceProfile" in base:
+        plan["defaultPerformanceProfile"] = base["defaultPerformanceProfile"]
+    if "workloadModel" in base:
+        plan["workloadModel"] = base["workloadModel"]
+    return plan
 
 
 def resolve_gaming_selection(
@@ -860,8 +898,13 @@ def resolve_gaming_selection(
         )
     selected: list[str] = []
     opt_in_required: list[str] = []
+    manual_opt_in_required: list[str] = []
     for spec_id in specialization_ids:
         for app_id in specializations[spec_id].get("applications", []):
+            if _gaming_application_requires_manual_opt_in(doc, app_id):
+                if app_id not in manual_opt_in_required:
+                    manual_opt_in_required.append(app_id)
+                continue
             if _gaming_application_is_proprietary(doc, app_id):
                 if app_id not in opt_in_required:
                     opt_in_required.append(app_id)
@@ -876,6 +919,7 @@ def resolve_gaming_selection(
         if package not in packages:
             packages.append(package)
     experimental: list[str] = []
+    manual_provenance: dict = {}
     for app_id in selected:
         application = applications[app_id]
         if application.get("availability") == "reference-only" or not application.get("packages"):
@@ -885,6 +929,13 @@ def resolve_gaming_selection(
             )
         if application.get("experimental") and app_id not in experimental:
             experimental.append(app_id)
+        if _gaming_application_requires_manual_opt_in(doc, app_id):
+            if app_id not in manual_opt_in_required:
+                manual_opt_in_required.append(app_id)
+            for package in application["packages"]:
+                if package in provenance:
+                    manual_provenance[package] = provenance[package]
+            continue
         for package in application["packages"]:
             if package not in packages:
                 packages.append(package)
@@ -898,6 +949,8 @@ def resolve_gaming_selection(
         "packages": packages,
         "packageProvenance": {package: provenance[package] for package in packages if package in provenance},
         "proprietaryOptInRequired": opt_in_required,
+        "manualOptInRequired": manual_opt_in_required,
+        "manualProvenance": manual_provenance,
         "experimental": experimental,
     }
 
@@ -1089,11 +1142,15 @@ def resolve_edition(doc: dict, edition_name: str, compositor_name: str | None = 
             if package not in packages:
                 packages.append(package)
     # Provenance is edition-scoped: a shared package (for example
-    # obs-studio) must report the provenance of the edition being
-    # resolved, never the other edition's optional/opt-in flags.
-    provenance_key = "gamingProvenance" if edition_name == "gaming" else "studioProvenance"
+    # obs-studio or pipewire) must report the provenance of the edition
+    # being resolved, never another edition's optional/opt-in flags.
+    provenance_key = {
+        "desktop": "desktopProvenance",
+        "studio": "studioProvenance",
+        "gaming": "gamingProvenance",
+    }.get(edition_name)
     provenance_index: dict = {}
-    if isinstance(doc.get(provenance_key), dict):
+    if provenance_key and isinstance(doc.get(provenance_key), dict):
         provenance_index.update(doc[provenance_key])
     package_provenance = {
         package: provenance_index[package] for package in packages if package in provenance_index
@@ -1104,7 +1161,7 @@ def resolve_edition(doc: dict, edition_name: str, compositor_name: str | None = 
             entry = dict(integration)
             entry["provenance"] = provenance_index.get(integration.get("id"))
             integrations.append(entry)
-    return {
+    result = {
         "edition": edition_name,
         "title": edition["title"],
         "maturity": edition["maturity"],
@@ -1120,6 +1177,11 @@ def resolve_edition(doc: dict, edition_name: str, compositor_name: str | None = 
         "audioModes": doc.get("studioAudioModes") if edition_name == "studio" else None,
         "performanceMode": doc.get("studioPerformanceMode") if edition_name == "studio" else None,
     }
+    if edition.get("defaultPerformanceProfile") is not None:
+        result["defaultPerformanceProfile"] = edition["defaultPerformanceProfile"]
+    if edition.get("workloadModel") is not None:
+        result["workloadModel"] = edition["workloadModel"]
+    return result
 
 
 def main() -> int:

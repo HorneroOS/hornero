@@ -310,3 +310,21 @@ def test_studio_profile_records_composition_without_duplicating_packages():
         assert package not in text
     catalogue = yaml.safe_load(read_text(ROOT / "editions" / "catalogue.yaml"))
     assert catalogue["editions"]["studio"]["maturity"] == "supported"
+
+
+def test_headless_server_and_agents_profiles_are_planned_and_gui_free():
+    import yaml
+
+    server = yaml.safe_load(read_text(ROOT / "profiles" / "server.yaml"))
+    agents = yaml.safe_load(read_text(ROOT / "profiles" / "agents.yaml"))
+    for doc, name in ((server, "server"), (agents, "agents")):
+        assert doc["kind"] == "EditionProfile"
+        assert doc["name"] == name
+        assert doc["manifest"] == candidate_manifest_name(ROOT)
+        assert doc["maturity"] == "planned"
+        assert doc["headless"] is True
+        assert doc["target"] == "vm"
+        names = {c["name"] for c in doc["components"]}
+        assert names == {"horneroctl"}
+        assert "shell" not in names and "config" not in names
+    assert agents["extends"] == "server"

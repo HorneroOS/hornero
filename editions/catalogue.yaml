@@ -146,6 +146,7 @@ packageSets:
       - lib32-pipewire
       - ttf-liberation
       - protontricks
+    optionalPackages:
       - lib32-gst-plugins-base
 compositors:
   hyprland:
@@ -624,6 +625,46 @@ desktopProvenance:
     installMethod: pacman-repository
     optional: false
     support: supported
+  pipewire:
+    source: arch-extra
+    sourceUrl: https://archlinux.org/packages/extra/x86_64/pipewire/
+    licenses: [LGPL-2.1-or-later, MIT]
+    licenseClass: open-source
+    installMethod: pacman-repository
+    optional: false
+    support: supported
+  pipewire-audio:
+    source: arch-extra
+    sourceUrl: https://archlinux.org/packages/extra/x86_64/pipewire-audio/
+    licenses: [MIT]
+    licenseClass: open-source
+    installMethod: pacman-repository
+    optional: false
+    support: supported
+  pipewire-alsa:
+    source: arch-extra
+    sourceUrl: https://archlinux.org/packages/extra/x86_64/pipewire-alsa/
+    licenses: [MIT]
+    licenseClass: open-source
+    installMethod: pacman-repository
+    optional: false
+    support: supported
+  pipewire-pulse:
+    source: arch-extra
+    sourceUrl: https://archlinux.org/packages/extra/x86_64/pipewire-pulse/
+    licenses: [MIT]
+    licenseClass: open-source
+    installMethod: pacman-repository
+    optional: false
+    support: supported
+  wireplumber:
+    source: arch-extra
+    sourceUrl: https://archlinux.org/packages/extra/x86_64/wireplumber/
+    licenses: [MIT]
+    licenseClass: open-source
+    installMethod: pacman-repository
+    optional: false
+    support: supported
 # Provenance and licensing metadata for every package in the Studio set and
 # for the optional Studio integrations above. Verified against the Arch
 # package index on 2026-10-25; package presence never implies HorneroOS
@@ -639,7 +680,7 @@ studioProvenance:
     licenseClass: open-source
     installMethod: pacman-repository
     optional: false
-    support: planned
+    support: supported
   pipewire-audio:
     source: arch-extra
     sourceUrl: https://archlinux.org/packages/extra/x86_64/pipewire-audio/
@@ -647,7 +688,7 @@ studioProvenance:
     licenseClass: open-source
     installMethod: pacman-repository
     optional: false
-    support: planned
+    support: supported
   pipewire-alsa:
     source: arch-extra
     sourceUrl: https://archlinux.org/packages/extra/x86_64/pipewire-alsa/
@@ -655,7 +696,7 @@ studioProvenance:
     licenseClass: open-source
     installMethod: pacman-repository
     optional: false
-    support: planned
+    support: supported
   pipewire-pulse:
     source: arch-extra
     sourceUrl: https://archlinux.org/packages/extra/x86_64/pipewire-pulse/
@@ -663,7 +704,7 @@ studioProvenance:
     licenseClass: open-source
     installMethod: pacman-repository
     optional: false
-    support: planned
+    support: supported
   pipewire-jack:
     source: arch-extra
     sourceUrl: https://archlinux.org/packages/extra/x86_64/pipewire-jack/
@@ -671,7 +712,7 @@ studioProvenance:
     licenseClass: open-source
     installMethod: pacman-repository
     optional: false
-    support: planned
+    support: supported
   wireplumber:
     source: arch-extra
     sourceUrl: https://archlinux.org/packages/extra/x86_64/wireplumber/
@@ -679,7 +720,7 @@ studioProvenance:
     licenseClass: open-source
     installMethod: pacman-repository
     optional: false
-    support: planned
+    support: supported
   qpwgraph:
     source: arch-extra
     sourceUrl: https://archlinux.org/packages/extra/x86_64/qpwgraph/
@@ -687,7 +728,7 @@ studioProvenance:
     licenseClass: open-source
     installMethod: pacman-repository
     optional: false
-    support: planned
+    support: supported
   ardour:
     source: arch-extra
     sourceUrl: https://archlinux.org/packages/extra/x86_64/ardour/
@@ -695,7 +736,7 @@ studioProvenance:
     licenseClass: open-source
     installMethod: pacman-repository
     optional: false
-    support: planned
+    support: supported
   guitarix:
     source: arch-extra
     sourceUrl: https://archlinux.org/packages/extra/x86_64/guitarix/
@@ -703,7 +744,7 @@ studioProvenance:
     licenseClass: open-source
     installMethod: pacman-repository
     optional: false
-    support: planned
+    support: supported
   obs-studio:
     source: arch-extra
     sourceUrl: https://archlinux.org/packages/extra/x86_64/obs-studio/
@@ -711,7 +752,7 @@ studioProvenance:
     licenseClass: open-source
     installMethod: pacman-repository
     optional: false
-    support: planned
+    support: supported
   kdenlive:
     source: arch-extra
     sourceUrl: https://archlinux.org/packages/extra/x86_64/kdenlive/
@@ -719,7 +760,7 @@ studioProvenance:
     licenseClass: open-source
     installMethod: pacman-repository
     optional: false
-    support: planned
+    support: supported
   ffmpeg:
     source: arch-extra
     sourceUrl: https://archlinux.org/packages/extra/x86_64/ffmpeg/
@@ -727,7 +768,7 @@ studioProvenance:
     licenseClass: open-source
     installMethod: pacman-repository
     optional: false
-    support: planned
+    support: supported
   blender:
     source: arch-extra
     sourceUrl: https://archlinux.org/packages/extra/x86_64/blender/
@@ -735,7 +776,7 @@ studioProvenance:
     licenseClass: open-source
     installMethod: pacman-repository
     optional: false
-    support: planned
+    support: supported
   krita:
     source: arch-extra
     sourceUrl: https://archlinux.org/packages/extra/x86_64/krita/
@@ -743,7 +784,7 @@ studioProvenance:
     licenseClass: open-source
     installMethod: pacman-repository
     optional: false
-    support: planned
+    support: supported
   realtime-privileges:
     source: arch-extra
     sourceUrl: https://archlinux.org/packages/extra/x86_64/realtime-privileges/
@@ -751,7 +792,7 @@ studioProvenance:
     licenseClass: open-source
     installMethod: pacman-repository
     optional: false
-    support: planned
+    support: supported
   rtkit:
     source: arch-extra
     sourceUrl: https://archlinux.org/packages/extra/x86_64/rtkit/
@@ -759,7 +800,7 @@ studioProvenance:
     licenseClass: open-source
     installMethod: pacman-repository
     optional: false
-    support: planned
+    support: supported
   lsp-plugins:
     source: arch-extra
     sourceUrl: https://archlinux.org/packages/extra/x86_64/lsp-plugins/
@@ -767,7 +808,7 @@ studioProvenance:
     licenseClass: open-source
     installMethod: pacman-repository
     optional: false
-    support: planned
+    support: supported
   reaper:
     source: arch-extra
     sourceUrl: https://archlinux.org/packages/extra/x86_64/reaper/
@@ -775,7 +816,7 @@ studioProvenance:
     licenseClass: proprietary
     installMethod: pacman-repository-opt-in
     optional: true
-    support: planned
+    support: supported
     notes: >-
       Proprietary DAW distributed free of charge by Cockos under its own
       EULA. Opt-in only; HorneroOS ships no license and grants no usage
@@ -787,7 +828,7 @@ studioProvenance:
     licenseClass: open-source
     installMethod: pacman-repository-opt-in
     optional: true
-    support: planned
+    support: supported
     notes: >-
       Windows VST compatibility layer. Requires Wine and Windows plugins the
       user has legally obtained; HorneroOS supplies neither Wine
@@ -799,7 +840,7 @@ studioProvenance:
     licenseClass: open-source
     installMethod: pacman-repository-opt-in
     optional: true
-    support: planned
+    support: supported
     notes: >-
       Management tool for yabridge. Same Wine and user-supplied Windows
       plugin requirements as yabridge.
@@ -810,7 +851,7 @@ studioProvenance:
     licenseClass: open-source
     installMethod: pacman-repository-opt-in
     optional: true
-    support: planned
+    support: supported
   inkscape:
     source: arch-extra
     sourceUrl: https://archlinux.org/packages/extra/x86_64/inkscape/
@@ -818,7 +859,7 @@ studioProvenance:
     licenseClass: open-source
     installMethod: pacman-repository-opt-in
     optional: true
-    support: planned
+    support: supported
   darktable:
     source: arch-extra
     sourceUrl: https://archlinux.org/packages/extra/x86_64/darktable/
@@ -826,7 +867,7 @@ studioProvenance:
     licenseClass: open-source
     installMethod: pacman-repository-opt-in
     optional: true
-    support: planned
+    support: supported
   rawtherapee:
     source: arch-extra
     sourceUrl: https://archlinux.org/packages/extra/x86_64/rawtherapee/
@@ -834,7 +875,7 @@ studioProvenance:
     licenseClass: open-source
     installMethod: pacman-repository-opt-in
     optional: true
-    support: planned
+    support: supported
   scribus:
     source: arch-extra
     sourceUrl: https://archlinux.org/packages/extra/x86_64/scribus/
@@ -842,7 +883,7 @@ studioProvenance:
     licenseClass: open-source
     installMethod: pacman-repository-opt-in
     optional: true
-    support: planned
+    support: supported
   freecad:
     source: arch-extra
     sourceUrl: https://archlinux.org/packages/extra/x86_64/freecad/
@@ -850,7 +891,7 @@ studioProvenance:
     licenseClass: open-source
     installMethod: pacman-repository-opt-in
     optional: true
-    support: planned
+    support: supported
   godot:
     source: arch-extra
     sourceUrl: https://archlinux.org/packages/extra/x86_64/godot/
@@ -858,7 +899,7 @@ studioProvenance:
     licenseClass: open-source
     installMethod: pacman-repository-opt-in
     optional: true
-    support: planned
+    support: supported
   carla:
     source: arch-extra
     sourceUrl: https://archlinux.org/packages/extra/x86_64/carla/
@@ -866,7 +907,7 @@ studioProvenance:
     licenseClass: open-source
     installMethod: pacman-repository-opt-in
     optional: true
-    support: planned
+    support: supported
   audacity:
     source: arch-extra
     sourceUrl: https://archlinux.org/packages/extra/x86_64/audacity/
@@ -874,7 +915,7 @@ studioProvenance:
     licenseClass: open-source
     installMethod: pacman-repository-opt-in
     optional: true
-    support: planned
+    support: supported
   ai.storyteller.artcraft-launcher:
     source: vendor
     sourceUrl: https://github.com/storytold/craft-launcher/releases/tag/v0.19.0
@@ -1016,7 +1057,7 @@ gamingProvenance:
     licenseClass: open-source
     installMethod: pacman-repository
     optional: false
-    support: planned
+    support: supported
   lib32-vulkan-icd-loader:
     source: arch-multilib
     sourceUrl: https://archlinux.org/packages/multilib/x86_64/lib32-vulkan-icd-loader/
@@ -1024,7 +1065,7 @@ gamingProvenance:
     licenseClass: open-source
     installMethod: pacman-repository
     optional: false
-    support: planned
+    support: supported
   vulkan-tools:
     source: arch-extra
     sourceUrl: https://archlinux.org/packages/extra/x86_64/vulkan-tools/
@@ -1032,7 +1073,7 @@ gamingProvenance:
     licenseClass: open-source
     installMethod: pacman-repository
     optional: false
-    support: planned
+    support: supported
   xorg-xwayland:
     source: arch-extra
     sourceUrl: https://archlinux.org/packages/extra/x86_64/xorg-xwayland/
@@ -1040,7 +1081,7 @@ gamingProvenance:
     licenseClass: open-source
     installMethod: pacman-repository
     optional: false
-    support: planned
+    support: supported
   steam-devices:
     source: arch-multilib
     sourceUrl: https://archlinux.org/packages/multilib/x86_64/steam-devices/
@@ -1048,7 +1089,7 @@ gamingProvenance:
     licenseClass: open-source
     installMethod: pacman-repository
     optional: false
-    support: planned
+    support: supported
     notes: >-
       Controller and VR device udev rules shipped with Steam; harmless
       without Steam installed and required for controller discovery.
@@ -1059,7 +1100,7 @@ gamingProvenance:
     licenseClass: open-source
     installMethod: pacman-repository
     optional: false
-    support: planned
+    support: supported
     notes: >-
       Feral Interactive GameMode daemon. Process-scoped and temporary;
       HorneroOS never enables it globally or persists its tweaks.
@@ -1070,7 +1111,7 @@ gamingProvenance:
     licenseClass: open-source
     installMethod: pacman-repository
     optional: false
-    support: planned
+    support: supported
   gamescope:
     source: arch-extra
     sourceUrl: https://archlinux.org/packages/extra/x86_64/gamescope/
@@ -1078,7 +1119,7 @@ gamingProvenance:
     licenseClass: open-source
     installMethod: pacman-repository
     optional: false
-    support: planned
+    support: supported
     notes: >-
       Valve Gamescope micro-compositor, available as a tool and as the
       handheld Gaming Session compositor. Never forced around every
@@ -1090,7 +1131,7 @@ gamingProvenance:
     licenseClass: open-source
     installMethod: pacman-repository
     optional: false
-    support: planned
+    support: supported
     notes: Diagnostics and measurement overlay only; not a tuning tool.
   lib32-mangohud:
     source: arch-multilib
@@ -1099,7 +1140,7 @@ gamingProvenance:
     licenseClass: open-source
     installMethod: pacman-repository
     optional: false
-    support: planned
+    support: supported
   mesa:
     source: arch-extra
     sourceUrl: https://archlinux.org/packages/extra/x86_64/mesa/
@@ -1107,7 +1148,7 @@ gamingProvenance:
     licenseClass: open-source
     installMethod: pacman-repository
     optional: false
-    support: planned
+    support: supported
   lib32-mesa:
     source: arch-multilib
     sourceUrl: https://archlinux.org/packages/multilib/x86_64/lib32-mesa/
@@ -1115,7 +1156,7 @@ gamingProvenance:
     licenseClass: open-source
     installMethod: pacman-repository
     optional: false
-    support: planned
+    support: supported
   vulkan-radeon:
     source: arch-extra
     sourceUrl: https://archlinux.org/packages/extra/x86_64/vulkan-radeon/
@@ -1123,7 +1164,7 @@ gamingProvenance:
     licenseClass: open-source
     installMethod: pacman-repository
     optional: false
-    support: planned
+    support: supported
   lib32-vulkan-radeon:
     source: arch-multilib
     sourceUrl: https://archlinux.org/packages/multilib/x86_64/lib32-vulkan-radeon/
@@ -1131,7 +1172,7 @@ gamingProvenance:
     licenseClass: open-source
     installMethod: pacman-repository
     optional: false
-    support: planned
+    support: supported
   vulkan-intel:
     source: arch-extra
     sourceUrl: https://archlinux.org/packages/extra/x86_64/vulkan-intel/
@@ -1139,7 +1180,7 @@ gamingProvenance:
     licenseClass: open-source
     installMethod: pacman-repository
     optional: false
-    support: planned
+    support: supported
   lib32-vulkan-intel:
     source: arch-multilib
     sourceUrl: https://archlinux.org/packages/multilib/x86_64/lib32-vulkan-intel/
@@ -1147,7 +1188,7 @@ gamingProvenance:
     licenseClass: open-source
     installMethod: pacman-repository
     optional: false
-    support: planned
+    support: supported
   lib32-pipewire:
     source: arch-multilib
     sourceUrl: https://archlinux.org/packages/multilib/x86_64/lib32-pipewire/
@@ -1155,7 +1196,7 @@ gamingProvenance:
     licenseClass: open-source
     installMethod: pacman-repository
     optional: false
-    support: planned
+    support: supported
   ttf-liberation:
     source: arch-extra
     sourceUrl: https://archlinux.org/packages/extra/x86_64/ttf-liberation/
@@ -1163,7 +1204,7 @@ gamingProvenance:
     licenseClass: open-source
     installMethod: pacman-repository
     optional: false
-    support: planned
+    support: supported
   protontricks:
     source: arch-extra
     sourceUrl: https://archlinux.org/packages/extra/any/protontricks/
@@ -1171,7 +1212,7 @@ gamingProvenance:
     licenseClass: open-source
     installMethod: pacman-repository
     optional: false
-    support: planned
+    support: supported
   lib32-gst-plugins-base:
     source: aur
     sourceUrl: https://aur.archlinux.org/packages/lib32-gst-plugins-base
@@ -1190,7 +1231,7 @@ gamingProvenance:
     licenseClass: proprietary
     installMethod: pacman-repository-opt-in
     optional: true
-    support: planned
+    support: supported
     notes: >-
       Proprietary Valve client distributed under the Steam Subscriber
       Agreement. Opt-in only; HorneroOS ships no license and grants no
@@ -1205,7 +1246,7 @@ gamingProvenance:
     licenseClass: open-source
     installMethod: pacman-repository
     optional: true
-    support: planned
+    support: supported
   bottles:
     source: aur
     sourceUrl: https://aur.archlinux.org/packages/bottles
@@ -1224,7 +1265,7 @@ gamingProvenance:
     licenseClass: open-source
     installMethod: pacman-repository
     optional: true
-    support: planned
+    support: supported
     notes: >-
       Compatibility tooling for explicit opt-in use. Windows binaries
       and community compatibility builds must never run as root.
@@ -1252,7 +1293,7 @@ gamingProvenance:
     licenseClass: open-source
     installMethod: pacman-repository
     optional: true
-    support: planned
+    support: supported
 
 gamingPlatformPackages: [vulkan-icd-loader, lib32-vulkan-icd-loader, vulkan-tools, xorg-xwayland, steam-devices, gamemode, lib32-gamemode, gamescope, mangohud, lib32-mangohud]
 

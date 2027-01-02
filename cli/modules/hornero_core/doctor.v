@@ -240,72 +240,84 @@ fn env_check(name string, key string) DoctorCheck {
 pub fn run_doctor() []DoctorCheck {
 	p := resolve_paths()
 	mut checks := []DoctorCheck{}
-	checks << env_check('wayland-session', 'WAYLAND_DISPLAY')
-	comp_kind := active_compositor_backend().kind()
-	if comp_kind == .niri {
+	sys_prof := system_profile_result()
+	installed_edition := sys_prof.data['edition']
+	if is_headless_edition(installed_edition) {
 		checks << DoctorCheck{
-			name:   'niri-session'
+			name:   'desktop'
 			ok:     true
-			detail: 'Niri compositor session is active'
-		}
-		checks << bin_check('niri-ipc', compositor_ipc_binary(.niri))
-	} else if comp_kind == .hyprland {
-		checks << DoctorCheck{
-			name:   'hyprland-session'
-			ok:     true
-			detail: 'HYPRLAND_INSTANCE_SIGNATURE is set'
-		}
-		checks << bin_check('hyprland-ctl', compositor_ipc_binary(.hyprland))
-	} else if comp_kind != .unknown {
-		checks << DoctorCheck{
-			name:   '${comp_kind}-session'
-			ok:     true
-			detail: '${comp_kind} compositor session is active'
-		}
-		ipc_bin := compositor_ipc_binary(comp_kind)
-		if ipc_bin.len > 0 {
-			checks << bin_check('${comp_kind}-ipc', ipc_bin)
+			detail: 'skipped (headless edition: ${installed_edition})'
 		}
 	} else {
-		checks << DoctorCheck{
-			name:   'compositor-session'
-			ok:     false
-			detail: 'No recognized Hornero compositor session is active'
+		checks << env_check('wayland-session', 'WAYLAND_DISPLAY')
+		comp_kind := active_compositor_backend().kind()
+		if comp_kind == .niri {
+			checks << DoctorCheck{
+				name:   'niri-session'
+				ok:     true
+				detail: 'Niri compositor session is active'
+			}
+			checks << bin_check('niri-ipc', compositor_ipc_binary(.niri))
+		} else if comp_kind == .hyprland {
+			checks << DoctorCheck{
+				name:   'hyprland-session'
+				ok:     true
+				detail: 'HYPRLAND_INSTANCE_SIGNATURE is set'
+			}
+			checks << bin_check('hyprland-ctl', compositor_ipc_binary(.hyprland))
+		} else if comp_kind != .unknown {
+			checks << DoctorCheck{
+				name:   '${comp_kind}-session'
+				ok:     true
+				detail: '${comp_kind} compositor session is active'
+			}
+			ipc_bin := compositor_ipc_binary(comp_kind)
+			if ipc_bin.len > 0 {
+				checks << bin_check('${comp_kind}-ipc', ipc_bin)
+			}
+		} else {
+			checks << DoctorCheck{
+				name:   'compositor-session'
+				ok:     false
+				detail: 'No recognized Hornero compositor session is active'
+			}
 		}
-	}
-	mut installed_terminals := []string{}
-	for terminal in supported_terminal_defaults {
-		if find_on_path(terminal).len > 0 {
-			installed_terminals << terminal
+		mut installed_terminals := []string{}
+		for terminal in supported_terminal_defaults {
+			if find_on_path(terminal).len > 0 {
+				installed_terminals << terminal
+			}
 		}
-	}
-	checks << terminal_doctor_checks(installed_terminals, shell_terminal_id())
-	mut witty_app_dirs := [os.join_path(xdg_or_home('XDG_DATA_HOME', '.local/share'), 'applications')]
-	for d in system_data_dirs() {
-		witty_app_dirs << os.join_path(d, 'applications')
-	}
-	witty_live := read_signal_scheme() or { SignalTheme{} }
-	witty_scheme_opt := if witty_live.id.len > 0 { ?SignalTheme(witty_live) } else { none }
-	checks << witty_doctor_checks(resolve_witty_bin(), gtk_config_home(), witty_app_dirs,
-		witty_scheme_opt)
-	checks << bin_check('quickshell-cli', 'qs')
-	cfg := shell_config_file(p)
-	if os.is_file(cfg) {
-		checks << DoctorCheck{
-			name:   'shell-config'
-			ok:     true
-			detail: cfg
+		checks << terminal_doctor_checks(installed_terminals, shell_terminal_id())
+		mut witty_app_dirs := [
+			os.join_path(xdg_or_home('XDG_DATA_HOME', '.local/share'), 'applications'),
+		]
+		for d in system_data_dirs() {
+			witty_app_dirs << os.join_path(d, 'applications')
 		}
-	} else {
-		// No user shell.json is a supported state, not a failure: the shell
-		// runs on its built-in defaults until the user changes a setting.
-		checks << DoctorCheck{
-			name:   'shell-config'
-			ok:     true
-			detail: '${cfg} not found; shell will use built-in defaults'
+		witty_live := read_signal_scheme() or { SignalTheme{} }
+		witty_scheme_opt := if witty_live.id.len > 0 { ?SignalTheme(witty_live) } else { none }
+		checks << witty_doctor_checks(resolve_witty_bin(), gtk_config_home(), witty_app_dirs,
+			witty_scheme_opt)
+		checks << bin_check('quickshell-cli', 'qs')
+		cfg := shell_config_file(p)
+		if os.is_file(cfg) {
+			checks << DoctorCheck{
+				name:   'shell-config'
+				ok:     true
+				detail: cfg
+			}
+		} else {
+			// No user shell.json is a supported state, not a failure: the shell
+			// runs on its built-in defaults until the user changes a setting.
+			checks << DoctorCheck{
+				name:   'shell-config'
+				ok:     true
+				detail: '${cfg} not found; shell will use built-in defaults'
+			}
 		}
+		checks << appearance_doctor_checks()
 	}
-	checks << appearance_doctor_checks()
 	checks << grub_boot_menu_doctor_checks('/usr/lib/modules', '/boot', '/boot/grub/grub.cfg')
 	checks << wifi_powersave_live_checks()
 	// Performance scheduler exclusivity & kernel reboot readiness checks (read-only).
@@ -662,6 +674,7 @@ struct DoctorDomainSummary {
 	domain  string
 	command string
 	ok      bool
+	skipped bool
 	message string
 }
 
@@ -688,12 +701,25 @@ pub fn doctor_all_result() CommandResult {
 
 pub fn doctor_all_result_for(include_gaming bool, include_studio bool) CommandResult {
 	mut entries := []DoctorDomainSummary{}
-	core_res := doctor_result(run_doctor())
-	entries << DoctorDomainSummary{
-		domain:  'desktop'
-		command: core_res.command
-		ok:      core_res.ok
-		message: core_res.message
+	prof := system_profile_result()
+	installed_edition := prof.data['edition']
+	headless := is_headless_edition(installed_edition)
+	if headless {
+		entries << DoctorDomainSummary{
+			domain:  'desktop'
+			command: 'doctor'
+			ok:      true
+			skipped: true
+			message: 'skipped (headless edition: ${installed_edition})'
+		}
+	} else {
+		core_res := doctor_result(run_doctor())
+		entries << DoctorDomainSummary{
+			domain:  'desktop'
+			command: core_res.command
+			ok:      core_res.ok
+			message: core_res.message
+		}
 	}
 	for item in [
 		['recovery', 'recovery doctor'],
@@ -701,6 +727,16 @@ pub fn doctor_all_result_for(include_gaming bool, include_studio bool) CommandRe
 		['bluetooth', 'bluetooth doctor'],
 	] {
 		domain := item[0]
+		if headless && domain in ['store', 'bluetooth'] {
+			entries << DoctorDomainSummary{
+				domain:  domain
+				command: item[1]
+				ok:      true
+				skipped: true
+				message: 'skipped (headless edition: ${installed_edition})'
+			}
+			continue
+		}
 		res := match domain {
 			'recovery' { recovery_doctor_result() }
 			'store' { store_doctor_result() }
@@ -745,8 +781,22 @@ pub fn doctor_all_result_for(include_gaming bool, include_studio bool) CommandRe
 		if !e.ok {
 			failed_domains << e.domain
 		}
-		data['domain.${e.domain}'] = if e.ok { 'ok' } else { 'fail' }
-		lines << '== ${e.domain} (${if e.ok { 'ok' } else { 'FAIL' }}) =='
+		status_label := if !e.ok {
+			'fail'
+		} else if e.skipped {
+			'skipped'
+		} else {
+			'ok'
+		}
+		header_label := if !e.ok {
+			'FAIL'
+		} else if e.skipped {
+			'skipped'
+		} else {
+			'ok'
+		}
+		data['domain.${e.domain}'] = status_label
+		lines << '== ${e.domain} (${header_label}) =='
 		lines << redact_secrets(e.message)
 	}
 	passed := entries.len - failed_domains.len

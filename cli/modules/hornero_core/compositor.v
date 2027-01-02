@@ -517,8 +517,12 @@ pub fn detect_compositor() CompositorKind {
 // wlr-* protocol clients are not implemented yet and never appear here.
 pub fn compositor_capabilities(kind CompositorKind) []string {
 	return match kind {
-		.hyprland { ['workspaces', 'windows', 'outputs', 'keyboard-layouts', 'screenshot'] }
-		.niri { ['workspaces', 'windows', 'outputs', 'keyboard-layouts', 'screenshot'] }
+		.hyprland {
+			['workspaces', 'windows', 'outputs', 'keyboard-layouts', 'screenshot', 'screencast']
+		}
+		.niri {
+			['workspaces', 'windows', 'outputs', 'keyboard-layouts', 'screenshot', 'screencast']
+		}
 		.mango, .sway, .scroll, .miracle, .labwc { ['detection'] }
 		.unknown { []string{} }
 	}

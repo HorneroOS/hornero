@@ -154,6 +154,42 @@ pub fn write_studio_mode(mut st StudioModeState) !string {
 	return path
 }
 
+pub fn studio_performance_is_expired(st StudioModeState, now i64) bool {
+	return st.performance_active && st.performance_timeout > 0 && now >= st.performance_timeout
+}
+
+fn studio_mode_enforce_timeout(mut st StudioModeState, present bool) (bool, string) {
+	if !present || !studio_performance_is_expired(st, time.now().unix()) {
+		return false, ''
+	}
+	expired_at := st.performance_timeout
+	prev := st.performance_previous
+	if prev.len == 0 {
+		st.performance_active = false
+		st.performance_started = 0
+		st.performance_timeout = 0
+		write_studio_mode(mut st) or {}
+		return true, 'Temporary Performance expired at unix ${expired_at} and was cleared.'
+	}
+	bin := resolve_powerprofilesctl_bin()
+	if bin.len == 0 {
+		return true, 'Temporary Performance expired at unix ${expired_at}, but powerprofilesctl was not found to restore ${prev}; run: horneroctl studio mode restore'
+	}
+	rep := run_exec(ExecSpec{
+		prog: bin
+		args: ['set', prev]
+	})
+	if !rep.ok {
+		return true, 'Temporary Performance expired at unix ${expired_at}, but restoring ${prev} failed (exit ${rep.exit_code}); run: horneroctl studio mode restore'
+	}
+	st.performance_active = false
+	st.performance_previous = ''
+	st.performance_started = 0
+	st.performance_timeout = 0
+	write_studio_mode(mut st) or {}
+	return true, 'Temporary Performance expired at unix ${expired_at}; power profile restored to ${prev}.'
+}
+
 fn studio_mode_data(st StudioModeState, present bool) map[string]string {
 	return {
 		'state':                if present { 'recorded' } else { 'default' }
@@ -162,23 +198,29 @@ fn studio_mode_data(st StudioModeState, present bool) map[string]string {
 		'previous_audio_mode':  st.previous_audio_mode
 		'performance_active':   '${st.performance_active}'
 		'performance_previous': st.performance_previous
+		'performance_timeout':  '${st.performance_timeout}'
 		'quantum_semantics':    'scheduling period, not physical round-trip latency'
 	}
 }
 
 pub fn studio_mode_show_result() CommandResult {
-	st, present := load_studio_mode() or { return fail_result('studio mode', err.msg()) }
+	mut st, present := load_studio_mode() or { return fail_result('studio mode', err.msg()) }
+	expired, exp_note := studio_mode_enforce_timeout(mut st, present)
 	mut msg := 'Studio audio mode: ${st.audio_mode}'
 	if st.previous_audio_mode.len > 0 {
 		msg += ' (previous: ${st.previous_audio_mode}, restorable with: horneroctl studio mode restore)'
 	}
-	if st.performance_active {
+	if expired {
+		msg += '\n${exp_note}'
+	} else if st.performance_active {
 		msg += '\nTemporary Performance: active since unix ${st.performance_started} (previous profile: ${st.performance_previous}); restore with: horneroctl studio mode restore'
 	} else {
 		msg += '\nTemporary Performance: inactive'
 	}
 	msg += '\nQuantum is a scheduling period, not physical round-trip latency.'
-	return ok_result('studio mode', msg, studio_mode_data(st, present))
+	mut data := studio_mode_data(st, present)
+	data['performance_expired'] = expired.str()
+	return ok_result('studio mode', msg, data)
 }
 
 // studio_audio_mode_set_result records the audio mode intent. Low
@@ -217,7 +259,8 @@ pub fn studio_performance_set_result(yes bool, timeout_minutes int) CommandResul
 	if timeout_minutes < 0 || timeout_minutes > 1440 {
 		return fail_result('studio mode performance', 'timeout must be between 0 and 1440 minutes (0 = no timeout)')
 	}
-	mut st, _ := load_studio_mode() or { return fail_result('studio mode performance', err.msg()) }
+	mut st, present := load_studio_mode() or { return fail_result('studio mode performance', err.msg()) }
+	_, _ = studio_mode_enforce_timeout(mut st, present)
 	if st.performance_active {
 		return fail_result('studio mode performance',
 			'Temporary Performance already active (previous profile: ${st.performance_previous}); restore first with: horneroctl studio mode restore')
@@ -264,15 +307,32 @@ pub fn studio_performance_set_result(yes bool, timeout_minutes int) CommandResul
 }
 
 // studio_mode_restore_result restores the exact previous audio mode
-// intent and, when Temporary Performance is active, the exact previous
-// power profile. Restoring never needs --yes.
+// intent, reverts any Hornero-owned PipeWire drop-in written by
+// `studio audio apply`, and, when Temporary Performance is active,
+// restores the exact previous power profile. Restoring never needs --yes.
 pub fn studio_mode_restore_result() CommandResult {
-	mut st, present := load_studio_mode() or { return fail_result('studio mode restore', err.msg()) }
-	if !present || (st.previous_audio_mode.len == 0 && !st.performance_active) {
+	mut st, mut present := load_studio_mode() or {
+		return fail_result('studio mode restore', err.msg())
+	}
+	has_hornero_dropin := studio_dropin_state() == 'applied'
+	has_audio_applied := os.is_file(studio_audio_applied_file())
+	if (!present || (st.previous_audio_mode.len == 0 && !st.performance_active))
+		&& !has_hornero_dropin && !has_audio_applied {
 		return ok_result('studio mode restore', 'Nothing to restore: no previous Studio mode recorded.',
 			studio_mode_data(st, present))
 	}
 	mut notes := []string{}
+	if has_hornero_dropin || has_audio_applied {
+		audio_rev := studio_audio_revert_result()
+		if !audio_rev.ok {
+			return fail_result('studio mode restore', audio_rev.message)
+		}
+		notes << audio_rev.message.trim_right('.')
+		st, present = load_studio_mode() or {
+			return fail_result('studio mode restore', err.msg())
+		}
+	}
+	mut dirty := false
 	if st.performance_active {
 		bin := resolve_powerprofilesctl_bin()
 		if bin.len == 0 {
@@ -292,12 +352,18 @@ pub fn studio_mode_restore_result() CommandResult {
 		st.performance_previous = ''
 		st.performance_started = 0
 		st.performance_timeout = 0
+		dirty = true
 	}
 	if st.previous_audio_mode.len > 0 {
-		notes << 'audio mode restored to ${st.previous_audio_mode} (PipeWire drop-in activation remains a HorneroOS/config user step)'
+		notes << 'audio mode restored to ${st.previous_audio_mode}'
 		st.audio_mode = st.previous_audio_mode
 		st.previous_audio_mode = ''
+		dirty = true
 	}
-	write_studio_mode(mut st) or { return fail_result('studio mode restore', err.msg()) }
-	return ok_result('studio mode restore', 'Restored: ${notes.join('; ')}.', studio_mode_data(st, true))
+	if dirty {
+		write_studio_mode(mut st) or { return fail_result('studio mode restore', err.msg()) }
+		present = true
+	}
+	return ok_result('studio mode restore', 'Restored: ${notes.join('; ')}.', studio_mode_data(st,
+		present))
 }

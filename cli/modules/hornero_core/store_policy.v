@@ -67,26 +67,49 @@ pub fn resolve_store_policy_write_path() string {
 	return os.join_path(resolve_paths().config_dir, 'hornero', 'hornero-apps', 'policy.json')
 }
 
+// store_policy_read_candidates returns the ordered lookup chain for reading
+// the active store policy (user paths first, then system/packaged defaults).
+pub fn store_policy_read_candidates(config_dir string, sys_override string, system_defaults []string) []string {
+	mut out := [
+		os.join_path(config_dir, 'hornero', 'hornero-apps', 'policy.json'),
+		os.join_path(config_dir, 'hornero', 'apps', 'policy.json'),
+	]
+	if sys_override.len > 0 {
+		out << sys_override
+	}
+	for p in system_defaults {
+		if p.len > 0 && p !in out {
+			out << p
+		}
+	}
+	return out
+}
+
+pub fn resolve_store_policy_read_path_from(env_override string, config_dir string, sys_override string, system_defaults []string) string {
+	if env_override.len > 0 {
+		return env_override
+	}
+	candidates := store_policy_read_candidates(config_dir, sys_override, system_defaults)
+	for cand in candidates {
+		if os.is_file(cand) {
+			return cand
+		}
+	}
+	return candidates[0]
+}
+
 // resolve_store_policy_read_path resolves the active policy file path:
-// HORNERO_STORE_POLICY_FILE -> ~/.config/hornero/hornero-apps/policy.json -> /etc/hornero/hornero-apps/policy.json.
+// HORNERO_STORE_POLICY_FILE -> ~/.config/hornero/hornero-apps/policy.json ->
+// ~/.config/hornero/apps/policy.json -> /etc/hornero/hornero-apps/policy.json ->
+// /etc/xdg/hornero/apps/policy.json -> /usr/share/hornero/apps/policy.json.
 pub fn resolve_store_policy_read_path() string {
-	env := os.getenv('HORNERO_STORE_POLICY_FILE').trim_space()
-	if env.len > 0 {
-		return env
-	}
-	user_path := os.join_path(resolve_paths().config_dir, 'hornero', 'hornero-apps', 'policy.json')
-	if os.is_file(user_path) {
-		return user_path
-	}
-	sys_path := os.getenv('HORNERO_STORE_SYSTEM_POLICY_FILE').trim_space()
-	if sys_path.len > 0 && os.is_file(sys_path) {
-		return sys_path
-	}
-	etc_path := '/etc/hornero/hornero-apps/policy.json'
-	if os.is_file(etc_path) {
-		return etc_path
-	}
-	return user_path
+	return resolve_store_policy_read_path_from(os.getenv('HORNERO_STORE_POLICY_FILE').trim_space(),
+		resolve_paths().config_dir, os.getenv('HORNERO_STORE_SYSTEM_POLICY_FILE').trim_space(),
+		[
+			'/etc/hornero/hornero-apps/policy.json',
+			'/etc/xdg/hornero/apps/policy.json',
+			'/usr/share/hornero/apps/policy.json',
+		])
 }
 
 // resolve_store_audit_path returns the store transaction audit JSONL file path.
