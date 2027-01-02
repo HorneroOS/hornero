@@ -328,3 +328,29 @@ def test_headless_server_and_agents_profiles_are_planned_and_gui_free():
         assert names == {"horneroctl"}
         assert "shell" not in names and "config" not in names
     assert agents["extends"] == "server"
+
+
+def test_v030_release_records_published_signed_iso_and_qcow2():
+    import yaml
+
+    release = yaml.safe_load(read_text(ROOT / "releases" / "v0.3.0.yaml"))
+    assert release["published"] is True
+    assert release["artifacts"]["iso"]["filename"] == "horneroos-0.3.0-x86_64.iso"
+    assert release["artifacts"]["iso"]["bytes"] == 3234332672
+    assert (
+        release["artifacts"]["iso"]["sha256"]
+        == "e080dfbd00b864cfda385cf476e7f58eb3c2aa569e8feff1b39642f30f2c7960"
+    )
+    assert (
+        release["artifacts"]["qcow2"]["filename"]
+        == "horneroos-0.3.0-desktop-qemu-x86_64.qcow2.zst"
+    )
+    assert release["artifacts"]["qcow2"]["bytes"] == 1960576614
+    assert (
+        release["artifacts"]["qcow2"]["sha256"]
+        == "4d4341d0a187dd69888bb175f7ef9ff2874f925cd191ee70c1307975b0d553fe"
+    )
+    assert "v0.2.0" not in release["summary"]
+    manifest = yaml.safe_load(read_text(ROOT / "manifests" / "v0.3.0.yaml"))
+    assert "horneroos-0.3.0-x86_64.iso" in manifest["components"]["iso"]["notes"]
+    assert "horneroos-0.3.0-desktop-qemu-x86_64.qcow2.zst" in manifest["components"]["iso"]["notes"]
